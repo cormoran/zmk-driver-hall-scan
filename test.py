@@ -95,6 +95,7 @@ class WestCommandsTests(unittest.TestCase):
             "hardware/test_chain.py",
             "host/test_stream.py",
             "host/test_actions.py",
+            "host/test_move.py",
         ):
             subprocess.run(["python3", THIS_DIR / "tests" / case], check=True)
 

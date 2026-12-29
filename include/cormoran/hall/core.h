@@ -6,6 +6,8 @@
 
 #define HALL_KEYS 40
 #define HALL_FAULT 254
+#define HALL_EXTRA_POSITION 0x40000000u
+uint8_t hall_travel(uint32_t position);
 
 struct hall_pair {
     uint8_t primary, extra;

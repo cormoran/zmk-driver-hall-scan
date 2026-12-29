@@ -91,6 +91,57 @@ Upgrade both halves and the web app together. Remove the old second row
 from the layout, transform and keymap. Reset any saved Studio keymap that
 uses the previous position numbering. Old threshold pairs are ignored.
 
+## Move a pointer with key travel
+
+Include the behavior on both halves. On the central or a standalone board,
+declare each output and attach a standard ZMK input listener. For example,
+
+```dts
+#include <behaviors/hall_move.dtsi>
+
+/ {
+    pointer: hall-pointer {
+        compatible = "cormoran,hall-input";
+        device-id = <3>;
+        display-name = "Pointer";
+        interval-ms = <10>;
+        max-step = <16>;
+    };
+
+    pointer-listener {
+        compatible = "zmk,input-listener";
+        device = <&pointer>;
+    };
+};
+```
+
+Use `&hall_move 3 HALL_X_POS` in a magnetic switch's ordinary keymap slot
+to move right. Alternatively, choose **Hall Move** for the switch's extra
+action in the web editor. The first parameter selects a unique device ID
+(0–65535). The second selects a direction.
+
+| Constant | Value | Direction |
+| --- | ---: | --- |
+| `HALL_X_POS` | 0 | Right |
+| `HALL_X_NEG` | 1 | Left |
+| `HALL_Y_POS` | 2 | Down |
+| `HALL_Y_NEG` | 3 | Up |
+
+Each device has its own `interval-ms` (1–1000 ms) and `max-step` (1–127
+relative counts at full travel, default 16). While held, a switch contributes
+its normalized travel times the maximum step on every tick. At 50% travel
+the example sends +8 counts every 10 ms. Fractions carry over between ticks.
+Simultaneous inputs on one device add or cancel on each axis. Up to eight
+active bindings can drive the outputs at once. A missing or faulty sensor
+contributes zero. Assign this behavior directly to a magnetic position.
+
+The behavior enables `CONFIG_ZMK_HALL_INPUT` and central pointing support.
+A split keyboard needs the split event relay on both halves. Update both
+halves together. Only active remote bindings request travel updates. The
+peripheral samples at the fastest requested interval, bounded to 8–50 ms.
+Each output still uses its own timer and the most recent reading. Studio
+and the web monitor can be disconnected.
+
 ## Switch layouts
 
 On a board with multiple physical layouts, set the standard `kscan` phandle

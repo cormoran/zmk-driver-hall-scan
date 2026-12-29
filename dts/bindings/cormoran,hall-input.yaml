@@ -1,0 +1,20 @@
+description: Relative two-axis input device driven by Hall switch travel
+compatible: "cormoran,hall-input"
+include: base.yaml
+properties:
+  device-id:
+    type: int
+    required: true
+    description: Unique numeric target for the first hall_move parameter
+  display-name:
+    type: string
+    required: true
+    description: Device name shown by Studio
+  interval-ms:
+    type: int
+    required: true
+    description: Milliseconds between movement reports
+  max-step:
+    type: int
+    default: 16
+    description: Relative counts per interval at full travel for one key

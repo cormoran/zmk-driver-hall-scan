@@ -24,3 +24,11 @@ config ZMK_HALL_TEST
 config ZMK_HALL_TEST_LEVELS
     bool "Publish a synthetic Hall frame for split emulation"
     depends on ZMK_HALL && ZMK_SPLIT && !ZMK_SPLIT_ROLE_CENTRAL
+
+config ZMK_HALL_INPUT
+    bool "Drive pointing devices from Hall travel"
+    depends on ZMK_HALL && DT_HAS_CORMORAN_HALL_KSCAN_ENABLED
+    default y if DT_HAS_CORMORAN_BEHAVIOR_HALL_MOVE_ENABLED
+    select ZMK_POINTING if !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Enable on both halves. The central declares the input devices.

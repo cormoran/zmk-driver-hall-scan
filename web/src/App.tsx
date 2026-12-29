@@ -558,6 +558,15 @@ function Monitor({
   );
 }
 
+type Choice = { value: number; label: string };
+function choices(values?: { constant?: number; name: string }[]): Choice[] {
+  if (!values?.every((v) => v.constant !== undefined)) return [];
+  return values.map((v) => ({
+    value: v.constant!,
+    label: v.name || String(v.constant),
+  }));
+}
+
 function ExtraEditor({
   extra,
   primary,
@@ -571,7 +580,13 @@ function ExtraEditor({
 }) {
   const connection = useContext(ZMKAppContext)?.state.connection;
   const [options, setOptions] = useState<
-    Array<{ id: number; name: string; keyboard: boolean }>
+    Array<{
+      id: number;
+      name: string;
+      keyboard: boolean;
+      param1: Choice[];
+      param2: Choice[];
+    }>
   >([]);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -590,11 +605,15 @@ function ExtraEditor({
           })
         ).behaviors?.getBehaviorDetails;
         if (!live) return;
+        const parameters =
+          detail?.metadata.length === 1 ? detail.metadata[0] : undefined;
         setOptions((old) => [
           ...old,
           {
             id,
             name: detail?.displayName || "#" + id,
+            param1: choices(parameters?.param1),
+            param2: choices(parameters?.param2),
             keyboard: !!detail?.metadata.some((m) =>
               m.param1.some((p) => p.hidUsage)
             ),
@@ -643,14 +662,16 @@ function ExtraEditor({
           aria-label="追加 behavior"
           value={extra.behaviorId}
           disabled={busy}
-          onChange={(e) =>
+          onChange={(e) => {
+            const behaviorId = Number(e.target.value);
+            const option = options.find((o) => o.id === behaviorId);
             change({
               ...extra,
-              behaviorId: Number(e.target.value),
-              param1: 0,
-              param2: 0,
-            })
-          }
+              behaviorId,
+              param1: option?.param1[0]?.value ?? 0,
+              param2: option?.param2[0]?.value ?? 0,
+            });
+          }}
         >
           <option value={-1}>選択してください</option>
           {!current && extra.behaviorId >= 0 && (
@@ -688,23 +709,51 @@ function ExtraEditor({
           </select>
         </label>
       )}
-      {(["param1", "param2"] as const).map((field, i) => (
-        <label key={field}>
-          引数 {i + 1}（未使用は 0）
-          <input
-            type="number"
-            min={0}
-            max={4294967295}
-            disabled={busy}
-            value={extra[field]}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (Number.isInteger(n) && n >= 0 && n <= 4294967295)
-                change({ ...extra, [field]: n });
-            }}
-          />
-        </label>
-      ))}
+      {(["param1", "param2"] as const).map((field, i) =>
+        current?.[field].length ? (
+          <label key={field}>
+            {current.name === "Hall Move"
+              ? i
+                ? "方向"
+                : "出力デバイス"
+              : "引数 " + (i + 1)}
+            <select
+              disabled={busy}
+              value={extra[field]}
+              onChange={(e) =>
+                change({ ...extra, [field]: Number(e.target.value) })
+              }
+            >
+              {!current[field].some((c) => c.value === extra[field]) && (
+                <option disabled value={extra[field]}>
+                  #{extra[field]}
+                </option>
+              )}
+              {current[field].map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <label key={field}>
+            引数 {i + 1}（未使用は 0）
+            <input
+              type="number"
+              min={0}
+              max={4294967295}
+              disabled={busy}
+              value={extra[field]}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                if (Number.isInteger(n) && n >= 0 && n <= 4294967295)
+                  change({ ...extra, [field]: n });
+              }}
+            />
+          </label>
+        )
+      )}
     </>
   );
 }

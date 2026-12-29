@@ -23,6 +23,15 @@ range, IDs follow the backend's local column order. The keyboard's active
 ZMK layout supplies the corresponding key positions and legends. Unused
 IDs in each range stay reserved.
 
+## Assign pointer movement
+
+Select a magnetic switch, enable the extra action and choose **Hall Move**.
+Pick an output by its Device Tree display name and select +X, -X, +Y or -Y.
+Set the extra threshold and apply. To move without also typing, use a
+standard Hall Move binding in Studio or assign None to the primary action.
+Speed grows with travel. The output interval is set in the
+[device definition](../README.md#move-a-pointer-with-key-travel).
+
 ## Monitor travel
 
 Set a reporting threshold and start the monitor. This threshold is independent

@@ -59,3 +59,17 @@ threshold boundaries, exact GPIO sequence, split and Studio paths, Web
 loader stability and both build bases. Verify on hardware before deployment
 by measuring bus release and settling, checking ADC rails and recording each
 key's released and bottom codes. The provisional 10/3 us timings are tunable.
+
+## Travel-driven pointer input
+
+Hall Move resolves the originating switch from the active row-0 transform
+or the extra action's virtual Hall ID. Each output has an independent work
+timer, fractional remainders and a Zephyr input device. ZMK parameter
+metadata exports the device IDs and display names and four axis directions.
+
+On a split, the central renews a subscription every 250 ms while any remote
+binding is held. The generation changes when the requested slots change.
+The peripheral samples only those positions, returns up to eight percentages
+and stops after 750 ms without renewal. The central rejects late generations
+and ignores readings older than 150 ms. This traffic is independent of Studio
+monitoring and requires no persistent motion settings.

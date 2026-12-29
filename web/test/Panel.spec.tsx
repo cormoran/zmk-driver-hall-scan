@@ -68,11 +68,28 @@ function setup(locked = false, override?: Response, layout = false) {
     if (req.behaviors)
       return {
         behaviors: {
-          listAllBehaviors: { behaviors: [12] },
-          getBehaviorDetails: {
-            displayName: "Key Press",
-            metadata: [{ param1: [{ hidUsage: {} }] }],
-          },
+          listAllBehaviors: { behaviors: [12, 19] },
+          getBehaviorDetails:
+            req.behaviors.getBehaviorDetails?.behaviorId === 19
+              ? {
+                  displayName: "Hall Move",
+                  metadata: [
+                    {
+                      param1: [
+                        { constant: 3, name: "Pointer" },
+                        { constant: 9, name: "Fine" },
+                      ],
+                      param2: [
+                        { constant: 0, name: "+X" },
+                        { constant: 3, name: "-Y" },
+                      ],
+                    },
+                  ],
+                }
+              : {
+                  displayName: "Key Press",
+                  metadata: [{ param1: [{ hidUsage: {} }] }],
+                },
         },
       };
     if (req.core)
@@ -326,5 +343,33 @@ it("adds an earlier behavior without pinning the inherited primary", async () =>
       primary: 0,
       extra: { threshold: 15, behaviorId: 12, param1: 0x70004, param2: 0 },
     },
+  });
+});
+
+it("selects non-contiguous Hall input IDs and directions from Studio metadata", async () => {
+  const { requests } = setup();
+  await screen.findByText("25%");
+  fireEvent.change(screen.getByLabelText("設定対象"), {
+    target: { value: "41" },
+  });
+  fireEvent.click(await screen.findByLabelText("追加動作を有効にする"));
+  await screen.findByText("Hall Move");
+  fireEvent.change(screen.getByLabelText("追加 behavior"), {
+    target: { value: "19" },
+  });
+  const target = screen.getByRole("combobox", {
+    name: "出力デバイス",
+  }) as HTMLSelectElement;
+  expect(target.value).toBe("3");
+  expect(target.options[1].text).toBe("Fine");
+  fireEvent.change(target, { target: { value: "9" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "方向" }), {
+    target: { value: "3" },
+  });
+  fireEvent.click(screen.getByText("個別に適用"));
+  await screen.findByText("設定を反映しました");
+  expect(requests.at(-1)).toMatchObject({
+    $case: "set",
+    value: { key: 41, extra: { behaviorId: 19, param1: 9, param2: 3 } },
   });
 });

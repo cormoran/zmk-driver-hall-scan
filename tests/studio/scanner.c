@@ -1,11 +1,64 @@
 // SPDX-License-Identifier: MIT
 #include <string.h>
+#include <zephyr/input/input.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/zmk/hall_move.h>
+#include <drivers/behavior.h>
+#include <zmk/behavior.h>
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/kscan.h>
 #include <cormoran/hall/backend.h>
 #include <cormoran/hall/frame.h>
 
 extern size_t hall_test_used(void);
+// Exercise both a normal keymap position and an extra binding through
+// the real driver, scanner, work timers and Zephyr input callbacks.
+static int fast_count, slow_count, errors, stopped;
+static bool moving;
+static void observe(struct input_event *evt, void *unused) {
+    if (evt->dev == DEVICE_DT_GET(DT_NODELABEL(fast))) {
+        fast_count++;
+        if (evt->type != INPUT_EV_REL || evt->code != INPUT_REL_X || evt->value != 10 || !evt->sync)
+            errors++;
+    } else if (evt->dev == DEVICE_DT_GET(DT_NODELABEL(slow))) {
+        slow_count++;
+        if (evt->type != INPUT_EV_REL || evt->code != INPUT_REL_Y || evt->value != -2 || !evt->sync)
+            errors++;
+    }
+}
+INPUT_CALLBACK_DEFINE(NULL, observe, NULL);
+static int move(uint32_t pos, uint32_t id, uint32_t dir, bool down) {
+    struct zmk_behavior_binding b = {
+        .behavior_dev = DEVICE_DT_NAME(DT_NODELABEL(hall_move)), .param1 = id, .param2 = dir};
+    struct zmk_behavior_binding_event e = {.position = pos, .timestamp = k_uptime_get()};
+    return zmk_behavior_invoke_binding(&b, e, down);
+}
+static void check_motion(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(motion_test, check_motion);
+static void check_motion(struct k_work *work) {
+    static int step;
+    if (step == 0) {
+        if (move(0, 4, HALL_X_POS, true) >= 0 || move(0, 3, 4, true) >= 0 ||
+            move(0, 3, HALL_X_POS, true) || move(HALL_EXTRA_POSITION + 1, 9, HALL_Y_NEG, true))
+            errors++;
+        step++;
+        k_work_schedule(&motion_test, K_MSEC(95));
+    } else if (step == 1) {
+        move(0, 3, HALL_X_POS, false);
+        move(HALL_EXTRA_POSITION + 1, 9, HALL_Y_NEG, false);
+        stopped = fast_count + slow_count;
+        step++;
+        k_work_schedule(&motion_test, K_MSEC(40));
+    } else {
+        if (errors || fast_count < slow_count * 2 || slow_count < 3 ||
+            fast_count + slow_count != stopped)
+            printk("Hall event motion failed %d %d %d %d\n", errors, fast_count, slow_count,
+                   stopped);
+        else
+            printk("Hall event motion passed\n");
+    }
+}
+
 static int frame;
 static int64_t started;
 static int sample(const struct device *dev, uint16_t *values) {
@@ -25,6 +78,11 @@ static int sample(const struct device *dev, uint16_t *values) {
         {1220, 3000}, // release primary
         {2000, 3000}, // full travel
     };
+    if (moving) {
+        values[0] = 1500;
+        values[1] = 3000;
+        return 0;
+    }
     if (frame == ARRAY_SIZE(input)) {
         return -EIO;
     }
@@ -36,7 +94,13 @@ static const struct hall_backend_api api = {.scan = sample, .count = 2};
 DEVICE_DT_DEFINE(DT_NODELABEL(fake_hall), NULL, NULL, NULL, NULL, POST_KERNEL, 80, &api);
 
 static void record(const struct device *dev, uint32_t row, uint32_t col, bool pressed) {
+    if (moving)
+        return;
     printk("Hall event %d %u %u %d\n", frame, row, col, pressed);
+    if (frame == 7 && !pressed) {
+        moving = true;
+        k_work_schedule(&motion_test, K_MSEC(10));
+    }
 }
 
 static int exercise(void) {

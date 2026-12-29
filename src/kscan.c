@@ -133,6 +133,27 @@ static uint8_t position(int row, int column) {
     return pos < 0 || pos >= 255 ? 255 : pos;
 }
 
+#if IS_ENABLED(CONFIG_ZMK_HALL_INPUT)
+// Normal bindings carry a position in the active physical layout. Extra
+// bindings carry a global Hall key ID above HALL_EXTRA_POSITION.
+uint8_t hall_travel(uint32_t pos) {
+    uint8_t level = 0;
+    k_mutex_lock(&lock, K_FOREVER);
+    if (active_scanner && cal.phase == IDLE) {
+        for (int i = 0; i < cal.count; i++) {
+            if (pos != HALL_EXTRA_POSITION + (PERIPHERAL ? HALL_KEYS : 0) + i + 1 &&
+                (pos >= 255 || position(0, i) != pos))
+                continue;
+            struct endpoints p = cal.live[i];
+            level = hall_level(samples[i], p.up, p.down, cal.span);
+            break;
+        }
+    }
+    k_mutex_unlock(&lock);
+    return level <= 100 ? level : 0;
+}
+#endif
+
 bool hall_read_page(struct hall_page *page) {
     if (k_mutex_lock(&lock, K_NO_WAIT))
         return false;

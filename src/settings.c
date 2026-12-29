@@ -213,7 +213,7 @@ void hall_invoke(uint8_t key, uint8_t source, bool pressed) {
         return;
     struct zmk_behavior_binding b = binding(s);
     struct zmk_behavior_binding_event event = {
-        .position = 0x40000000u + key,
+        .position = HALL_EXTRA_POSITION + key,
         .timestamp = k_uptime_get(),
         .layer = zmk_keymap_highest_layer_active(),
 #if IS_ENABLED(CONFIG_ZMK_SPLIT)
