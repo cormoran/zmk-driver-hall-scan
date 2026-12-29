@@ -20,13 +20,52 @@ jest.mock("@zmkfirmware/zmk-studio-ts-client", () => ({
   MetaError: class extends Error {},
 }));
 
-function setup(locked = false, override?: Response) {
+function setup(locked = false, override?: Response, layout = false) {
   const app = createConnectedMockZMKApp({ subsystems: ["cormoran__hall"] });
   // Deliberately return a fresh object on every render.
   const find = app.findSubsystem;
   app.findSubsystem = (id) => ({ ...find(id)! });
   const requests: NonNullable<Request["requestType"]>[] = [];
   (call_rpc as jest.Mock).mockImplementation(async (_, req) => {
+    if (req.keymap) {
+      if (!layout) return {};
+      return {
+        keymap: {
+          getPhysicalLayouts: {
+            activeLayoutIndex: 0,
+            layouts: [
+              {
+                name: "JIS",
+                keys: [
+                  {
+                    x: 200,
+                    y: 100,
+                    width: 125,
+                    height: 100,
+                    r: 4500,
+                    rx: 250,
+                    ry: 150,
+                  },
+                ],
+              },
+            ],
+          },
+          getKeymap: {
+            layers: [
+              {
+                id: 0,
+                name: "Base",
+                bindings: [
+                  { behaviorId: 1, param1: 0x70004 },
+                  { behaviorId: 1, param1: 0x70005 },
+                ],
+              },
+            ],
+          },
+        },
+      };
+    }
+    if (req.behaviors) return {};
     if (req.core)
       return {
         core: {
@@ -38,7 +77,9 @@ function setup(locked = false, override?: Response) {
     const request = Request.decode(req.custom.call.payload).requestType!;
     requests.push(request);
     const response: Response =
-      request.$case === "stream"
+      request.$case !== "get" &&
+      request.$case !== "set" &&
+      request.$case !== "clear"
         ? { responseType: request }
         : {
             responseType: {
@@ -65,7 +106,7 @@ function setup(locked = false, override?: Response) {
     </ZMKAppProvider>
   );
   const callback = (type: string) =>
-    (app.onNotification as jest.Mock).mock.calls.find(
+    (app.onNotification as jest.Mock).mock.calls.findLast(
       ([s]) => s.type === type
     )![0].callback;
   return { requests, callback };
@@ -147,10 +188,12 @@ it("merges snapshots, clears released keys, renews only while monitoring", async
     const send = (firstKey: number, ...levels: number[]) =>
       act(() =>
         callback("custom")({
-          payload: Snapshot.encode({
-            firstKey,
-            levels: Uint8Array.from(levels),
-          }).finish(),
+          payload: Snapshot.encode(
+            Snapshot.create({
+              firstKey,
+              levels: Uint8Array.from(levels),
+            })
+          ).finish(),
         })
       );
     send(1, 20, 255);
@@ -197,5 +240,47 @@ it("rejects a stream acknowledgement in place of a get response", async () => {
   });
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "応答が一致しません"
+  );
+});
+
+it("maps the peripheral through Studio and displays live depth and calibration", async () => {
+  const { requests, callback } = setup(false, undefined, true);
+  await screen.findByText("JIS");
+  const send = (page: Partial<Snapshot>) =>
+    act(() =>
+      callback("custom")({
+        payload: Snapshot.encode(Snapshot.create(page)).finish(),
+      })
+    );
+  const sensors = Uint8Array.from([0xdc, 5, 232, 3, 184, 11, 0, 1, 25, 0]);
+  send({ firstKey: 41, count: 1, sensors });
+  const key = screen.getByRole("button", { name: "キー 41 A / B" });
+  expect(key).toHaveAttribute(
+    "transform",
+    "rotate(45 250 150) translate(200 100)"
+  );
+  fireEvent.click(key);
+  expect(screen.getByLabelText("設定対象")).toHaveValue("41");
+  fireEvent.click(screen.getByText("通知を開始"));
+  await screen.findByText("通知を停止");
+  send({ firstKey: 41, levels: Uint8Array.from([62]) });
+  expect(key.querySelector("[data-level]")).toHaveAttribute("data-level", "62");
+  fireEvent.click(screen.getByText("生 ADC・校正"));
+  send({ firstKey: 41, count: 1, sensors });
+  expect(screen.getAllByText("1500").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByText("校正開始"));
+  await waitFor(() =>
+    expect(requests).toContainEqual({
+      $case: "startCalibration",
+      value: { firstKey: 41 },
+    })
+  );
+  send({ firstKey: 41, count: 1, phase: 3, sensors });
+  fireEvent.click(screen.getByText("保存"));
+  await waitFor(() =>
+    expect(requests).toContainEqual({
+      $case: "saveCalibration",
+      value: { firstKey: 41 },
+    })
   );
 });

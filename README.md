@@ -78,10 +78,31 @@ deep action. To use only one stage, assign `&none` to the other position.
 
 ## Calibrate each switch
 
-**Calibrate before use.** The supplied ADC values of 1000 and 3000 are
-placeholders. Measure the 12-bit ADC reading for each switch at rest and at
-full travel. On each half, replace the `released` and `bottom` arrays on
-`&hall_kscan` in local scan order. Both rising and falling ADC values work.
+Leave all switches up for the first 500 ms after boot or a layout change.
+The scanner averages stable readings for each switch. With a saved profile,
+a shift exceeding 5% of the calibrated span or an unstable reading keeps the
+previous release point. A key held on the first boot cannot reliably be
+distinguished from a resting key. The DT defaults of 1000 and 3000 are
+placeholders. Calibrate before relying on actuation.
+
+1. Connect the [web app](web/README.md) to the central and unlock Studio.
+   Open **生 ADC・校正**. Select a key to inspect its 12-bit sample, released
+   value, bottom value and normalized travel.
+2. With all keys released, select **校正開始** for one half. Wait for the
+   500 ms release measurement to finish. Magnetic key events on that half
+   pause during calibration.
+3. Press every switch on that half fully, one at a time. A green key means
+   sufficient excursion was detected. You can press it further to refine
+   its endpoint. Both increasing and decreasing signals work. A clipped
+   sensor requires cancelling and restarting after fixing the issue.
+4. Select **保存** after all keys register. Wait for **保存済み** on that
+   half. Repeat on the other half. Each MCU stores one complete record per
+   active layout via Zephyr settings. Storage must be enabled on each MCU.
+   **キャンセル** and the three-minute timeout discard the draft.
+
+At rest, after one second within 1% of the span, the release point can
+follow drift by one ADC count every 250 ms. Drift and automatic startup
+adjustments stay in RAM. Manual saves are the only calibration flash writes.
 
 The scanner converts `(sample - released) / (bottom - released)` to an integer
 percentage clamped to 0–100%. A calibration span below `min-span` (64 counts

@@ -28,4 +28,7 @@ test("Studio reads, overrides and restores a Hall key", async ({
   await page.getByRole("button", { name: "通知を開始" }).click();
   await page.getByRole("button", { name: "通知を停止" }).click();
   await expect(page.getByText("通知はオフです")).toBeVisible();
+  await page.getByRole("button", { name: "生 ADC・校正" }).click();
+  await expect(page.getByText("ADC データを待っています")).toBeVisible();
+  await page.getByRole("button", { name: "ADC 表示を終了" }).click();
 });

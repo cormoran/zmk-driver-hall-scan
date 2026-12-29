@@ -4,6 +4,7 @@ import os
 import platform
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -74,6 +75,22 @@ class WestCommandsTests(unittest.TestCase):
         self.assertNotIn("FAILED: ", result.stdout, result.stdout + result.stderr)
 
     def test_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "calibration"
+            subprocess.run(
+                [
+                    "cc",
+                    "-Wall",
+                    "-Werror",
+                    "-I",
+                    THIS_DIR / "include",
+                    THIS_DIR / "tests/host/calibration.c",
+                    "-o",
+                    exe,
+                ],
+                check=True,
+            )
+            subprocess.run([exe], check=True)
         for case in ("hardware/test_chain.py", "host/test_stream.py"):
             subprocess.run(["python3", THIS_DIR / "tests" / case], check=True)
 

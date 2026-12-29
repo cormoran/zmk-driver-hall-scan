@@ -17,6 +17,21 @@ message StreamRequest {
     uint32 floor = 2;
 }
 
+message DiagnosticsRequest {
+    bool enabled = 1;
+    bool positions_only = 2;
+}
+message DiagnosticsResponse {}
+
+message StartCalibrationRequest { uint32 first_key = 1; }
+message StartCalibrationResponse {}
+
+message SaveCalibrationRequest { uint32 first_key = 1; }
+message SaveCalibrationResponse {}
+
+message CancelCalibrationRequest { uint32 first_key = 1; }
+message CancelCalibrationResponse {}
+
 message Request {
     reserved 1 to 6; // Former flat request.
     oneof request_type {
@@ -24,6 +39,10 @@ message Request {
         SetRequest set = 8;
         ClearRequest clear = 9;
         StreamRequest stream = 10;
+        DiagnosticsRequest diagnostics = 12;
+        StartCalibrationRequest start_calibration = 13;
+        SaveCalibrationRequest save_calibration = 14;
+        CancelCalibrationRequest cancel_calibration = 15;
     }
 }
 
@@ -55,6 +74,10 @@ message Response {
         SetResponse set = 8;
         ClearResponse clear = 9;
         StreamResponse stream = 10;
+        DiagnosticsResponse diagnostics = 12;
+        StartCalibrationResponse start_calibration = 13;
+        SaveCalibrationResponse save_calibration = 14;
+        CancelCalibrationResponse cancel_calibration = 15;
         ErrorResponse error = 11;
     }
 }
@@ -62,4 +85,11 @@ message Response {
 message Snapshot {
     uint32 first_key = 1;
     bytes levels = 2;
+    // Diagnostic pages carry up to eight 10-byte records instead of levels.
+    bytes sensors = 3;
+    uint32 phase = 4;
+    uint32 count = 5;
+    int32 result = 6;
+    uint32 layout = 7;
+    bool saved = 8;
 }

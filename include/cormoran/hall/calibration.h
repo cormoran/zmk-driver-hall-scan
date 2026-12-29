@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <cormoran/hall/frame.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum hall_phase { IDLE, STARTUP, RELEASE, CAPTURE };
+struct endpoints {
+    uint16_t up, down;
+};
+struct measurement {
+    uint32_t sum, quiet;
+    uint16_t low, high, previous;
+    bool clipped;
+};
+struct calibration {
+    struct endpoints live[HALL_KEYS], draft[HALL_KEYS];
+    struct measurement keys[HALL_KEYS];
+    uint32_t started, frames;
+    enum hall_phase phase;
+    uint16_t span;
+    uint8_t count;
+    bool saved;
+};
+
+static inline void begin_window(struct calibration *c, enum hall_phase phase, uint32_t now) {
+    c->phase = phase;
+    c->started = now;
+    c->frames = 0;
+    memset(c->keys, 0, sizeof(c->keys));
+    memset(c->draft, 0, sizeof(c->draft));
+}
+
+static inline bool valid_range(struct endpoints p, int span) {
+    return hall_level(p.up, p.up, p.down, span) == 0;
+}
+
+static inline bool ready_to_save(const struct calibration *c) {
+    if (c->phase != CAPTURE)
+        return false;
+    for (int i = 0; i < c->count; i++) {
+        if (c->keys[i].clipped || !valid_range(c->draft[i], c->span))
+            return false;
+    }
+    return true;
+}
+
+// Return false on an unstable manual release. Startup can fall back per key.
+static inline bool calibrate(struct calibration *c, const uint16_t *samples, const uint8_t *stages,
+                             uint32_t now) {
+    bool window = c->phase == STARTUP || c->phase == RELEASE;
+    bool finish = window && now - c->started >= 500;
+    bool ok = true;
+    for (int i = 0; i < c->count; i++) {
+        struct measurement *m = &c->keys[i];
+        struct endpoints *live = &c->live[i], *draft = &c->draft[i];
+        int x = samples[i], span = abs(live->down - live->up);
+        if (window) {
+            if (!c->frames || x < m->low)
+                m->low = x;
+            if (x > m->high)
+                m->high = x;
+            m->sum += x;
+            if (!finish)
+                continue;
+            int up = m->sum / (c->frames + 1);
+            bool stable = c->frames >= 4 && m->low > 0 && m->high < 4095 && m->high - m->low <= 32;
+            if (c->phase == STARTUP) {
+                if (stable && (!c->saved || abs(up - live->up) * 20 <= span) &&
+                    valid_range((struct endpoints){up, live->down}, c->span))
+                    live->up = up;
+            } else {
+                ok &= stable;
+                draft->up = up;
+            }
+        } else if (c->phase == CAPTURE) {
+            if (!x || x >= 4095)
+                m->clipped = true;
+            // Both directions. Take the smaller excursion of two successive readings.
+            int a = x - draft->up, b = m->previous - draft->up;
+            if (m->previous && a * b > 0) {
+                int peak = abs(a) < abs(b) ? a : b;
+                if (abs(peak) >= c->span &&
+                    (!draft->down || abs(peak) > abs(draft->down - draft->up)))
+                    draft->down = draft->up + peak;
+            }
+            m->previous = x;
+        } else {
+            // Only follow a small residual after one second at rest.
+            if (stages[i] || !x || x >= 4095 || abs(x - live->up) * 100 > span || !m->quiet) {
+                m->quiet = now;
+            } else if (now - m->quiet >= 1000) {
+                int next = live->up + (x > live->up) - (x < live->up);
+                if (valid_range((struct endpoints){next, live->down}, c->span))
+                    live->up = next;
+                m->quiet = now - 750;
+            }
+        }
+    }
+    if (window)
+        c->frames++;
+    if (finish)
+        c->phase = c->phase == RELEASE && ok ? CAPTURE : IDLE;
+    return ok;
+}

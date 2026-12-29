@@ -11,6 +11,8 @@ HARNESS = r"""
 #include <assert.h>
 #include <stdint.h>
 #include <cormoran/hall/core.h>
+#include <cormoran/hall/diagnostics.h>
+int hall_command(enum hall_action action,uint32_t first,bool enabled){return 0;}
 
 #define IS_ENABLED(flag) flag
 #define CONFIG_ZMK_SPLIT_RELAY_EVENT 1

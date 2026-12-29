@@ -6,7 +6,15 @@
 #include <cormoran/hall/frame.h>
 
 static int frame;
+static int64_t started;
 static int sample(const struct device *dev, uint16_t *values) {
+    if (!started)
+        started = k_uptime_get();
+    if (k_uptime_get() - started < 550) {
+        values[0] = 1000;
+        values[1] = 3000;
+        return 0;
+    }
     static const uint16_t input[][2] = {
         {1240, 2600}, // 24%, 40% (overridden)
         {1250, 2200}, // 25%, 80%

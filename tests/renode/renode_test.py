@@ -262,6 +262,9 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
 
     def test_invalid_requests(self):
         for fields in (
+            {"start_calibration": {"first_key": 2}},
+            {"save_calibration": {"first_key": 0}},
+            {"cancel_calibration": {"first_key": 81}},
             {},
             {"get": {"key": 256}},
             {"set": {"shallow": 40, "deep": 40}},
@@ -270,6 +273,18 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
         ):
             with self.subTest(fields=fields):
                 self.assertEqual(self.call(error=True, **fields).code, -22)
+
+    def test_wired_diagnostics(self):
+        self.call(start_calibration=dict(first_key=41))
+        self.call(diagnostics=dict(enabled=True))
+        try:
+            raw = self._read_response().notification.custom.custom_notification
+            frame = self.hall_pb2.Snapshot.FromString(raw.payload)
+            self.assertEqual((frame.first_key, frame.phase), (41, 3))
+            self.assertEqual(int.from_bytes(frame.sensors[:2], "little"), 1480)
+        finally:
+            self.call(diagnostics={})
+            self.call(cancel_calibration=dict(first_key=41))
 
     def test_wired_stream(self):
         pb = self.hall_pb2
