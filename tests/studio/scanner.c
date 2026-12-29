@@ -40,12 +40,18 @@ static void record(const struct device *dev, uint32_t row, uint32_t col, bool pr
 
 static int exercise(void) {
     const struct device *dev = DEVICE_DT_GET(DT_NODELABEL(test_hall));
-    if (!device_is_ready(dev) || kscan_enable_callback(dev) != -EINVAL ||
-        hall_level(1000, 1000, 1063, 64) != HALL_FAULT || hall_level(1000, 1000, 1064, 64) != 0 ||
-        hall_level(0, 1000, 2000, 64) != HALL_FAULT || hall_level(2001, 1000, 2000, 64) != 100 ||
-        hall_level(3001, 3000, 2000, 64) != 0 || hall_set(1, 3, 100, false) ||
-        !hall_overridden(1) || hall_set(1, 0, 0, true) || hall_overridden(1) ||
-        hall_get(1).shallow != 25 || hall_set(2, 40, 80, false) ||
+    const struct device *alt = DEVICE_DT_GET(DT_NODELABEL(alternate));
+    if (kscan_enable_callback(dev) != -EINVAL || !device_is_ready(alt) ||
+        kscan_config(alt, record) || kscan_enable_callback(alt) || kscan_config(dev, record) ||
+        kscan_enable_callback(dev) != -EBUSY || kscan_disable_callback(alt)) {
+        printk("Hall event layout switch failed\n");
+        return -EINVAL;
+    }
+    if (!device_is_ready(dev) || hall_level(1000, 1000, 1063, 64) != HALL_FAULT ||
+        hall_level(1000, 1000, 1064, 64) != 0 || hall_level(0, 1000, 2000, 64) != HALL_FAULT ||
+        hall_level(2001, 1000, 2000, 64) != 100 || hall_level(3001, 3000, 2000, 64) != 0 ||
+        hall_set(1, 3, 100, false) || !hall_overridden(1) || hall_set(1, 0, 0, true) ||
+        hall_overridden(1) || hall_get(1).shallow != 25 || hall_set(2, 40, 80, false) ||
         hall_set(0, 2, 60, false) != -EINVAL || hall_set(81, 5, 20, false) != -EINVAL ||
         kscan_config(dev, record) || kscan_enable_callback(dev)) {
         printk("Hall event test failed\n");

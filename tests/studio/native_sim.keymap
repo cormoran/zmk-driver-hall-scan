@@ -2,6 +2,10 @@
 
 / {
     fake_hall: test-sensor { compatible = "cormoran,hall-test"; };
+    alternate: alt-scanner {
+        compatible = "cormoran,hall-kscan";
+        sensor = <&fake_hall>;
+    };
     test_hall: test-scanner {
         compatible = "cormoran,hall-kscan";
         sensor = <&fake_hall>;

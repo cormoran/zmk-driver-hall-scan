@@ -6,13 +6,19 @@ properties:
     type: phandle
     required: true
     description: Device implementing hall_backend_api
+  default-released:
+    type: int
+    default: 62
+    description: Initial 8-bit release code (0 through 255, bin midpoint in 12-bit ADC units)
+  default-bottom:
+    type: int
+    default: 187
+    description: Initial 8-bit bottom code (0 through 255)
   released:
     type: array
-    required: true
     description: Released 12-bit codes in local column order
   bottom:
     type: array
-    required: true
     description: Fully depressed 12-bit codes in local column order
   min-span:
     type: int

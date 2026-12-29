@@ -42,8 +42,7 @@ class ChainTest(unittest.TestCase):
                     self.assertEqual(values(source, "slot-mask"), [slots])
                     self.assertEqual(values(source, "second-mask"), [second])
                     self.assertEqual(values(source, "col-offset"), [offset])
-                    self.assertEqual(len(values(source, "released")), count)
-                    self.assertEqual(len(values(source, "bottom")), count)
+                    self.assertEqual(slots.bit_count() + second.bit_count(), count)
                     subprocess.run([exe, hex(slots), hex(second)], check=True)
 
     def test_transforms(self):

@@ -76,6 +76,14 @@ position 114. A shallow press holds Shift and a deep press sends Shift+A.
 If the shallow binding types a character, that character is sent before the
 deep action. To use only one stage, assign `&none` to the other position.
 
+## Switch layouts
+
+On a board with multiple physical layouts, set the standard `kscan` phandle
+on each `zmk,physical-layout` to the scanner or composite for that layout.
+Each `cormoran,hall-kscan` references its own sensor backend. ZMK disables
+the previous scanner before enabling the next. A single worker and ADC
+workspace serve all layouts on the MCU.
+
 ## Calibrate each switch
 
 Leave all switches up for the first 500 ms after boot or a layout change.
@@ -103,6 +111,12 @@ placeholders. Calibrate before relying on actuation.
 At rest, after one second within 1% of the span, the release point can
 follow drift by one ADC count every 250 ms. Drift and automatic startup
 adjustments stay in RAM. Manual saves are the only calibration flash writes.
+
+Each saved endpoint uses one byte. A code from 0 to 255 represents the
+midpoint of a 16-count ADC bin, with at most eight counts of rounding.
+The web monitor, drift correction and rail checks use the original 12-bit
+samples. The firmware reads older 12-bit profiles and writes the compact
+format on the next explicit save. When downgrading, recalibrate.
 
 The scanner converts `(sample - released) / (bottom - released)` to an integer
 percentage clamped to 0–100%. A calibration span below `min-span` (64 counts

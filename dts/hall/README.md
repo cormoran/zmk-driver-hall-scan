@@ -20,10 +20,12 @@ same layout on both sides. The controller files reserve D2/D3 for the two
 This disables I2C1 and UART0. Do not route split communication through
 those peripherals on these pins. RP2040 Plus also drives GPIO24 low.
 
-Replace both `&hall_kscan` arrays `released` and `bottom` with measured
-ADC readings in the exact order below. Each cell lists A then B. Skip
-absent cells and slots from the other layout. The defaults of 1000 and
-3000 are examples. Verify the provisional delays on the SC4823S6-TR
+The backend reports the switch count for each scanner. Calibrate from the
+web app or set `default-released` and `default-bottom` on the scanner to
+8-bit fallback codes (62 and 187 by default). For existing boards the
+optional `released` and `bottom` arrays still accept 12-bit factory readings.
+Supply both in the exact order below, A then B. Skip absent cells and slots
+from the other layout. Verify the provisional delays on the SC4823S6-TR
 circuit with 22 kΩ SLEEP pull-ups by observing VOUT at each enable and
 release. Only one pair may drive the buses at a time.
 

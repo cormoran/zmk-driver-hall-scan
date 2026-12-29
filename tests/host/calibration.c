@@ -1,8 +1,24 @@
 // SPDX-License-Identifier: MIT
 #include <assert.h>
-#include <cormoran/hall/calibration.h>
+#include <cormoran/hall/profile.h>
 
 int main(void) {
+    assert(sizeof(struct hall_codes) == 2 && profile_size(40) == 82);
+    for (int x = 1; x < 4095; x++) {
+        struct endpoints input = {x, 4095 - x};
+        struct endpoints decoded = decode_codes(encode_codes(input));
+        assert(abs(x - decoded.up) <= 8 && abs(input.down - decoded.down) <= 8);
+        if (x <= 4030)
+            assert(valid_range(decode_codes(encode_codes((struct endpoints){x, x + 64})), 64));
+    }
+    struct hall_profile record = {0};
+    uint8_t old[] = {1, 1, 0xe8, 3, 0xb8, 11, 0, 0, 0, 0};
+    assert(decode_profile(&record, old, sizeof(old)) && record.keys[0].up == 62 &&
+           record.keys[0].down == 187);
+    assert(!decode_profile(&record, old, 5));
+    uint8_t current[] = {2, 1, 187, 62};
+    assert(decode_profile(&record, current, 4) && decode_codes(record.keys[0]).down == 1000);
+    assert(!decode_profile(&record, current, 3));
     struct calibration c = {
         .count = 2, .span = 64, .saved = true, .live = {{1000, 3000}, {3000, 1000}}};
     uint16_t x[] = {1010, 1800};
