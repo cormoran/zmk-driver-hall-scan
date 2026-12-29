@@ -13,7 +13,7 @@ body {
   margin: 0;
 }
 main {
-  width: min(100% - 36px, 980px);
+  width: min(100% - 36px, 1180px);
   margin: auto;
   padding: 36px 0;
 }
@@ -215,4 +215,58 @@ select {
   main {
     padding-top: 20px;
   }
+}
+.keyboard {
+  margin-bottom: 16px;
+}
+.keyboard .actions:first-child {
+  margin-top: 0;
+}
+.keyboard h2 {
+  margin: 0 auto 0 0;
+}
+.keyboard select {
+  width: auto;
+  margin: 0;
+}
+.board {
+  overflow-x: auto;
+  margin: 24px 0 12px;
+}
+.board svg {
+  width: 100%;
+  min-width: 740px;
+  display: block;
+}
+.board g {
+  cursor: pointer;
+  outline: none;
+}
+.board .cap {
+  stroke: #b4ccc4;
+  stroke-width: 2;
+}
+.board g:is(:hover, :focus-visible) .cap {
+  stroke: #00957a;
+  stroke-width: 5;
+}
+.board g[aria-pressed="true"] .cap {
+  stroke: #113e36;
+  stroke-width: 6;
+}
+.board text {
+  fill: #0d3931;
+  font-size: 23px;
+  font-weight: 700;
+  text-anchor: middle;
+  pointer-events: none;
+}
+.board .detail {
+  font-size: 17px;
+  font-weight: 500;
+}
+.readout {
+  background: #eff7f4;
+  border-radius: 10px;
+  padding: 14px;
 }

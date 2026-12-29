@@ -7,6 +7,7 @@
 #include <zmk/studio/core.h>
 #include <cormoran/hall/hall.pb.h>
 #include <cormoran/hall/core.h>
+#include <cormoran/hall/diagnostics.h>
 
 BUILD_ASSERT(CONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE >= 128);
 BUILD_ASSERT(CONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE >= 128);
@@ -61,6 +62,19 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
         reply->response_type.stream.floor = stream->floor;
         return 0;
     }
+    case cormoran_hall_Request_diagnostics_tag:
+        reply->which_response_type = cormoran_hall_Response_diagnostics_tag;
+        return hall_command(req->request_type.diagnostics.positions_only ? POSITIONS : WATCH, 0,
+                            req->request_type.diagnostics.enabled);
+    case cormoran_hall_Request_start_calibration_tag:
+        reply->which_response_type = cormoran_hall_Response_start_calibration_tag;
+        return hall_command(START, req->request_type.start_calibration.first_key, false);
+    case cormoran_hall_Request_save_calibration_tag:
+        reply->which_response_type = cormoran_hall_Response_save_calibration_tag;
+        return hall_command(SAVE, req->request_type.save_calibration.first_key, false);
+    case cormoran_hall_Request_cancel_calibration_tag:
+        reply->which_response_type = cormoran_hall_Response_cancel_calibration_tag;
+        return hall_command(CANCEL, req->request_type.cancel_calibration.first_key, false);
     default:
         return -EINVAL;
     }
@@ -97,6 +111,31 @@ static bool encode_snapshot(pb_ostream_t *stream, const pb_field_t *field, void 
                                                             cormoran_hall_Snapshot_fields, *arg);
 }
 
+static void notify(cormoran_hall_Snapshot *snapshot) {
+    if (zmk_studio_core_get_lock_state() != ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED)
+        return;
+    struct zmk_rpc_custom_subsystem *first;
+    STRUCT_SECTION_GET(zmk_rpc_custom_subsystem, 0, &first);
+    raise_zmk_studio_custom_notification((struct zmk_studio_custom_notification){
+        .subsystem_index = &zmk_rpc_custom_subsystem_cormoran__hall - first,
+        .encode_payload = {.funcs.encode = encode_snapshot, .arg = snapshot},
+    });
+}
+
+void hall_send_page(const struct hall_page *page) {
+    if (page->size > ARRAY_SIZE(page->records))
+        return;
+    cormoran_hall_Snapshot snapshot = {.first_key = page->first,
+                                       .phase = page->phase,
+                                       .count = page->count,
+                                       .layout = page->layout,
+                                       .result = page->result,
+                                       .saved = page->saved};
+    snapshot.sensors.size = page->size * sizeof(struct hall_record);
+    memcpy(snapshot.sensors.bytes, page->records, snapshot.sensors.size);
+    notify(&snapshot);
+}
+
 void hall_notify(uint8_t first_key, const uint8_t *levels, uint8_t count) {
     if (count > HALL_KEYS ||
         zmk_studio_core_get_lock_state() != ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED) {
@@ -105,10 +144,5 @@ void hall_notify(uint8_t first_key, const uint8_t *levels, uint8_t count) {
     cormoran_hall_Snapshot snapshot = {.first_key = first_key};
     snapshot.levels.size = count;
     memcpy(snapshot.levels.bytes, levels, count);
-    struct zmk_rpc_custom_subsystem *first;
-    STRUCT_SECTION_GET(zmk_rpc_custom_subsystem, 0, &first);
-    raise_zmk_studio_custom_notification((struct zmk_studio_custom_notification){
-        .subsystem_index = &zmk_rpc_custom_subsystem_cormoran__hall - first,
-        .encode_payload = {.funcs.encode = encode_snapshot, .arg = &snapshot},
-    });
+    notify(&snapshot);
 }

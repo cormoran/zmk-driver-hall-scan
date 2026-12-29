@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <cormoran/hall/core.h>
+#include <cormoran/hall/diagnostics.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -147,6 +148,7 @@ void hall_stream(bool enabled, uint8_t floor) {
 static int on_lock(const zmk_event_t *eh) {
     if (as_zmk_studio_core_lock_state_changed(eh)->state == ZMK_STUDIO_CORE_LOCK_STATE_LOCKED) {
         hall_stream(false, 0);
+        hall_command(WATCH, 0, false);
     }
     return ZMK_EV_EVENT_BUBBLE;
 }

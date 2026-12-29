@@ -1,11 +1,11 @@
 import { useContext, useEffect, useState } from "react";
 import "./App.css";
+import { Keyboard } from "./Keyboard";
 import { connect as gattConnect } from "@zmkfirmware/zmk-studio-ts-client/transport/gatt";
 import {
   ZMKConnection,
   ZMKAppContext,
   useStudioLockState,
-  isUnlockRequiredError,
   isWebSerialSupported,
   isWebBluetoothSupported,
   useCustomSubsystem,
@@ -19,30 +19,18 @@ import {
 } from "./proto/cormoran/hall/hall";
 
 type Command = NonNullable<Request["requestType"]>;
-type Call = (command: Command) => Promise<Response | null>;
-
+import { type Call, invoke, describe } from "./rpc";
 const codec = {
   encode: (requestType: Command) => Request.encode({ requestType }).finish(),
   decode: (bytes: Uint8Array) => Response.decode(bytes),
 };
 
-async function invoke(call: Call, command: Command) {
-  const reply = (await call(command))?.responseType;
-  if (reply?.$case === "error")
-    throw new Error("設定を反映できませんでした (" + reply.value.code + ")");
-  if (reply?.$case !== command.$case)
-    throw new Error(
-      "応答が一致しません。ファームウェアと Web のバージョンを確認してください。"
-    );
-  return reply;
-}
-
 async function thresholds(
   call: Call,
-  command: Exclude<Command, { $case: "stream" }>
+  command: Extract<Command, { $case: "get" | "set" | "clear" }>
 ) {
   const reply = await invoke(call, command);
-  if (reply.$case === "stream" || !reply.value.thresholds)
+  if (!("thresholds" in reply.value) || !reply.value.thresholds)
     throw new Error("応答に設定値がありません。");
   return reply.value.thresholds;
 }
@@ -58,14 +46,6 @@ async function stream(call: Call, enabled: boolean, floor: number) {
     reply.value.floor !== floor
   )
     throw new Error("通知設定が一致しません。");
-}
-
-function describe(error: unknown) {
-  if (isUnlockRequiredError(error))
-    return "キーボードで Studio のロックを解除して再試行してください。";
-  return error instanceof Error
-    ? error.message
-    : "キーボードとの通信に失敗しました。";
 }
 
 export default function App() {
@@ -176,6 +156,7 @@ export function Panel() {
   );
   const { lockState } = useStudioLockState();
   const [keyId, select] = useState(0);
+  const [halves, update] = useState<Record<number, Uint8Array>>({});
   if (!ready || !subsystem)
     return (
       <section role="alert">
@@ -192,33 +173,48 @@ export function Panel() {
   if (lockState === "unknown")
     return <section>Studio のロック状態を確認中…</section>;
   return (
-    <div className="grid">
-      <section>
-        <h2>作動点</h2>
-        <label>
-          設定対象
-          <select
-            value={keyId}
-            onChange={(e) => select(Number(e.target.value))}
-          >
-            <option value={0}>全キー共通</option>
-            {[0, 40].map((offset) => (
-              <optgroup key={offset} label={offset ? "子機" : "親機"}>
-                {Array.from({ length: 40 }, (_, i) => offset + i + 1).map(
-                  (id) => (
-                    <option key={id} value={id}>
-                      キー {id}
-                    </option>
-                  )
-                )}
-              </optgroup>
-            ))}
-          </select>
-        </label>
-        <Editor key={keyId} keyId={keyId} call={call} />
-      </section>
-      <Monitor call={call} index={subsystem.index} select={select} />
-    </div>
+    <>
+      <Keyboard
+        call={call}
+        index={subsystem.index}
+        selected={keyId}
+        select={select}
+        halves={halves}
+      />
+      <div className="grid">
+        <section>
+          <h2>作動点</h2>
+          <label>
+            設定対象
+            <select
+              value={keyId}
+              onChange={(e) => select(Number(e.target.value))}
+            >
+              <option value={0}>全キー共通</option>
+              {[0, 40].map((offset) => (
+                <optgroup key={offset} label={offset ? "子機" : "親機"}>
+                  {Array.from({ length: 40 }, (_, i) => offset + i + 1).map(
+                    (id) => (
+                      <option key={id} value={id}>
+                        キー {id}
+                      </option>
+                    )
+                  )}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          <Editor key={keyId} keyId={keyId} call={call} />
+        </section>
+        <Monitor
+          call={call}
+          index={subsystem.index}
+          select={select}
+          halves={halves}
+          update={update}
+        />
+      </div>
+    </>
   );
 }
 
@@ -354,9 +350,13 @@ function Monitor({
   call,
   index,
   select,
+  halves,
+  update,
 }: {
   call: Call;
   index: number;
+  halves: Record<number, Uint8Array>;
+  update: React.Dispatch<React.SetStateAction<Record<number, Uint8Array>>>;
   select: (id: number) => void;
 }) {
   const subscribe = useContext(ZMKAppContext)?.onNotification;
@@ -364,7 +364,7 @@ function Monitor({
   const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [halves, update] = useState<Record<number, Uint8Array>>({});
+
   useEffect(() => {
     if (!active || !subscribe || busy) return;
     let cancelled = false;
@@ -376,7 +376,8 @@ function Monitor({
       callback: ({ payload }) => {
         if (cancelled) return;
         try {
-          const { firstKey, levels } = Snapshot.decode(payload);
+          const { firstKey, levels, sensors } = Snapshot.decode(payload);
+          if (sensors.length) return;
           if ((firstKey !== 1 && firstKey !== 41) || levels.length > 40) return;
           update((old) => ({ ...old, [firstKey]: levels }));
           window.clearTimeout(stale.get(firstKey));
@@ -399,6 +400,7 @@ function Monitor({
       } catch (e) {
         if (!cancelled) {
           setActive(false);
+          update({});
           setError(describe(e));
         }
       }
@@ -409,7 +411,7 @@ function Monitor({
       stale.forEach((id) => window.clearTimeout(id));
       window.clearInterval(timer);
     };
-  }, [subscribe, index, call, active, floor, busy]);
+  }, [subscribe, index, call, active, floor, busy, update]);
 
   async function toggle() {
     setBusy(true);
@@ -421,6 +423,7 @@ function Monitor({
     } catch (e) {
       setError(describe(e));
       setActive(false);
+      update({});
     } finally {
       setBusy(false);
     }

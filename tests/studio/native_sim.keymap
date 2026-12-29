@@ -10,3 +10,10 @@
         poll-ms = <1>;
     };
 };
+
+&kscan {
+    events = <
+        ZMK_MOCK_PRESS(0,0,650)
+        ZMK_MOCK_RELEASE(0,0,10)
+    >;
+};
