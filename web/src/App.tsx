@@ -12,23 +12,54 @@ import {
   connectSerial,
 } from "@cormoran/zmk-studio-react-hook";
 import {
-  Operation,
+  Thresholds,
   Request,
   Response,
   Snapshot,
 } from "./proto/cormoran/hall/hall";
 
+type Command = NonNullable<Request["requestType"]>;
+type Call = (command: Command) => Promise<Response | null>;
+
 const codec = {
-  encode: (request: Partial<Request>) =>
-    Request.encode(Request.create(request)).finish(),
-  decode: (bytes: Uint8Array) => {
-    const result = Response.decode(bytes);
-    if (result.error)
-      throw new Error("設定を反映できませんでした (" + result.error + ")");
-    return result;
-  },
+  encode: (requestType: Command) => Request.encode({ requestType }).finish(),
+  decode: (bytes: Uint8Array) => Response.decode(bytes),
 };
-type Call = (req: Partial<Request>) => Promise<Response | null>;
+
+async function invoke(call: Call, command: Command) {
+  const reply = (await call(command))?.responseType;
+  if (reply?.$case === "error")
+    throw new Error("設定を反映できませんでした (" + reply.value.code + ")");
+  if (reply?.$case !== command.$case)
+    throw new Error(
+      "応答が一致しません。ファームウェアと Web のバージョンを確認してください。"
+    );
+  return reply;
+}
+
+async function thresholds(
+  call: Call,
+  command: Exclude<Command, { $case: "stream" }>
+) {
+  const reply = await invoke(call, command);
+  if (reply.$case === "stream" || !reply.value.thresholds)
+    throw new Error("応答に設定値がありません。");
+  return reply.value.thresholds;
+}
+
+async function stream(call: Call, enabled: boolean, floor: number) {
+  const reply = await invoke(call, {
+    $case: "stream",
+    value: { enabled, floor },
+  });
+  if (
+    reply.$case !== "stream" ||
+    reply.value.enabled !== enabled ||
+    reply.value.floor !== floor
+  )
+    throw new Error("通知設定が一致しません。");
+}
+
 function describe(error: unknown) {
   if (isUnlockRequiredError(error))
     return "キーボードで Studio のロックを解除して再試行してください。";
@@ -192,7 +223,7 @@ export function Panel() {
 }
 
 function Editor({ keyId, call }: { keyId: number; call: Call }) {
-  const [data, setData] = useState<Response>();
+  const [data, setData] = useState<Thresholds>();
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -204,8 +235,10 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
       await Promise.resolve();
       if (!active) return;
       try {
-        const response = await call({ op: Operation.GET, key: keyId });
-        if (!response) throw new Error("設定を取得できませんでした。");
+        const response = await thresholds(call, {
+          $case: "get",
+          value: { key: keyId },
+        });
         if (active) setData(response);
       } catch (e) {
         if (active) setError(describe(e));
@@ -218,20 +251,24 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
       active = false;
     };
   }, [keyId, call, attempt]);
-  async function apply(op: Operation) {
+  async function apply(op: "set" | "clear") {
+    if (!data) return;
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const response = await call(
-        op === Operation.CLEAR
-          ? { op, key: keyId }
-          : { op, key: keyId, shallow: data?.shallow, deep: data?.deep }
+      const response = await thresholds(
+        call,
+        op === "clear"
+          ? { $case: op, value: { key: keyId } }
+          : {
+              $case: op,
+              value: { key: keyId, shallow: data.shallow, deep: data.deep },
+            }
       );
-      if (!response) throw new Error("応答がありません。");
       setData(response);
       setMessage(
-        op === Operation.CLEAR ? "共通設定に戻しました" : "設定を反映しました"
+        op === "clear" ? "共通設定に戻しました" : "設定を反映しました"
       );
     } catch (e) {
       setError(describe(e));
@@ -291,14 +328,14 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
             は底まで押した状態です。深押し中も浅押しは有効です。
           </p>
           <div className="actions">
-            <button disabled={busy} onClick={() => apply(Operation.SET)}>
+            <button disabled={busy} onClick={() => apply("set")}>
               {keyId ? "個別に適用" : "全体に適用"}
             </button>
             {keyId !== 0 && (
               <button
                 className="secondary"
                 disabled={busy || !data.overridden}
-                onClick={() => apply(Operation.CLEAR)}
+                onClick={() => apply("clear")}
               >
                 共通設定に戻す
               </button>
@@ -358,8 +395,7 @@ function Monitor({
     // Firmware ends the stream after 10 seconds without a renewal.
     const timer = window.setInterval(async () => {
       try {
-        if (!(await call({ op: Operation.STREAM, enabled: true, floor })))
-          throw new Error("通信が途切れました。");
+        await stream(call, true, floor);
       } catch (e) {
         if (!cancelled) {
           setActive(false);
@@ -379,8 +415,7 @@ function Monitor({
     setBusy(true);
     setError("");
     try {
-      if (!(await call({ op: Operation.STREAM, enabled: !active, floor })))
-        throw new Error("応答がありません。");
+      await stream(call, !active, floor);
       update({});
       setActive(!active);
     } catch (e) {

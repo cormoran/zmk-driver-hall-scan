@@ -12,12 +12,7 @@ import {
 import { call_rpc } from "@zmkfirmware/zmk-studio-ts-client";
 import { LockState } from "@zmkfirmware/zmk-studio-ts-client/core";
 import { Panel } from "../src/App";
-import {
-  Operation,
-  Request,
-  Response,
-  Snapshot,
-} from "../src/proto/cormoran/hall/hall";
+import { Request, Response, Snapshot } from "../src/proto/cormoran/hall/hall";
 
 jest.mock("@zmkfirmware/zmk-studio-ts-client", () => ({
   create_rpc_connection: jest.fn(),
@@ -25,12 +20,12 @@ jest.mock("@zmkfirmware/zmk-studio-ts-client", () => ({
   MetaError: class extends Error {},
 }));
 
-function setup(locked = false) {
+function setup(locked = false, override?: Response) {
   const app = createConnectedMockZMKApp({ subsystems: ["cormoran__hall"] });
   // Deliberately return a fresh object on every render.
   const find = app.findSubsystem;
   app.findSubsystem = (id) => ({ ...find(id)! });
-  const requests: Request[] = [];
+  const requests: NonNullable<Request["requestType"]>[] = [];
   (call_rpc as jest.Mock).mockImplementation(async (_, req) => {
     if (req.core)
       return {
@@ -40,21 +35,27 @@ function setup(locked = false) {
             : LockState.ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED,
         },
       };
-    const request = Request.decode(req.custom.call.payload);
+    const request = Request.decode(req.custom.call.payload).requestType!;
     requests.push(request);
-    const { op, shallow, deep, key } = request;
+    const response: Response =
+      request.$case === "stream"
+        ? { responseType: request }
+        : {
+            responseType: {
+              $case: request.$case,
+              value: {
+                thresholds: {
+                  shallow: request.$case === "set" ? request.value.shallow : 25,
+                  deep: request.$case === "set" ? request.value.deep : 75,
+                  overridden: request.$case === "set" && request.value.key > 0,
+                  persistent: true,
+                },
+              },
+            },
+          };
     return {
       custom: {
-        call: {
-          payload: Response.encode(
-            Response.create({
-              shallow: shallow || 25,
-              deep: deep || 75,
-              overridden: op === Operation.SET && key > 0,
-              persistent: true,
-            })
-          ).finish(),
-        },
+        call: { payload: Response.encode(override ?? response).finish() },
       },
     };
   });
@@ -87,7 +88,7 @@ it("waits for unlock and loads once despite re-renders", async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
   });
   expect(requests).toHaveLength(1);
-  expect(requests[0]).toMatchObject({ op: Operation.GET, key: 0 });
+  expect(requests[0]).toMatchObject({ $case: "get", value: { key: 0 } });
 });
 
 it("edits global and individual pairs then removes the override", async () => {
@@ -101,10 +102,12 @@ it("edits global and individual pairs then removes the override", async () => {
   fireEvent.click(screen.getByText("全体に適用"));
   await screen.findByText("設定を反映しました");
   expect(requests.at(-1)).toMatchObject({
-    op: Operation.SET,
-    key: 0,
-    shallow: 3,
-    deep: 100,
+    $case: "set",
+    value: {
+      key: 0,
+      shallow: 3,
+      deep: 100,
+    },
   });
   fireEvent.change(screen.getByLabelText("設定対象"), {
     target: { value: "41" },
@@ -112,14 +115,16 @@ it("edits global and individual pairs then removes the override", async () => {
   fireEvent.click(await screen.findByText("個別に適用"));
   await screen.findByText("個別設定を使用中");
   expect(requests.at(-1)).toMatchObject({
-    op: Operation.SET,
-    key: 41,
-    shallow: 25,
-    deep: 75,
+    $case: "set",
+    value: {
+      key: 41,
+      shallow: 25,
+      deep: 75,
+    },
   });
   fireEvent.click(screen.getByText("共通設定に戻す"));
   await screen.findByText("共通設定に戻しました");
-  expect(requests.at(-1)).toMatchObject({ op: Operation.CLEAR, key: 41 });
+  expect(requests.at(-1)).toMatchObject({ $case: "clear", value: { key: 41 } });
 });
 
 it("merges snapshots, clears released keys, renews only while monitoring", async () => {
@@ -133,9 +138,11 @@ it("merges snapshots, clears released keys, renews only while monitoring", async
     fireEvent.click(screen.getByText("通知を開始"));
     await screen.findByText("通知を停止");
     expect(requests.at(-1)).toMatchObject({
-      op: Operation.STREAM,
-      enabled: true,
-      floor: 20,
+      $case: "stream",
+      value: {
+        enabled: true,
+        floor: 20,
+      },
     });
     const send = (firstKey: number, ...levels: number[]) =>
       act(() =>
@@ -157,7 +164,9 @@ it("merges snapshots, clears released keys, renews only while monitoring", async
     await act(async () => {
       await jest.advanceTimersByTimeAsync(4000);
     });
-    expect(requests.filter((r) => r.enabled)).toHaveLength(2);
+    expect(
+      requests.filter((r) => r.$case === "stream" && r.value.enabled)
+    ).toHaveLength(2);
     expect(screen.queryByText("95%")).not.toBeInTheDocument();
     send(41, 95);
     fireEvent.click(screen.getByText("通知を停止"));
@@ -166,11 +175,27 @@ it("merges snapshots, clears released keys, renews only while monitoring", async
       await jest.advanceTimersByTimeAsync(11000);
     });
     expect(requests.at(-1)).toMatchObject({
-      op: Operation.STREAM,
-      enabled: false,
+      $case: "stream",
+      value: {
+        enabled: false,
+      },
     });
     expect(screen.queryByText("95%")).not.toBeInTheDocument();
   } finally {
     jest.useRealTimers();
   }
+});
+
+it("reports firmware errors", async () => {
+  setup(false, { responseType: { $case: "error", value: { code: -22 } } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("-22");
+});
+
+it("rejects a stream acknowledgement in place of a get response", async () => {
+  setup(false, {
+    responseType: { $case: "stream", value: { enabled: true, floor: 10 } },
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "応答が一致しません"
+  );
 });

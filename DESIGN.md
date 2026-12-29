@@ -19,10 +19,13 @@ per record and a dedicated secured RPC for cross-field validation. Sync a
 complete peripheral bank by split relay periodically for reconnects. No raw
 scan traffic across the link when monitoring is off.
 
-Studio Request uses GET/SET/CLEAR for one key or STREAM for both halves.
+Studio Request.request_type and Response.response_type are protobuf oneofs.
+Each get, set, clear or stream request has a matching response message.
+Get, set and clear return effective Thresholds including inheritance and
+persistence. Stream acknowledges enabled and floor for both halves.
+Invalid or missing operations return ErrorResponse with a negative errno.
 Require 3 <= shallow < deep <= 100. STREAM uses an independent inclusive
-0..100 floor and a renewable 10 s lease. Response returns effective values
-and override state or a negative errno. Each notification is one half's
+0..100 floor and a renewable 10 s lease. Each notification is one half's
 snapshot (0..100 percent, 254 fault, 255 below floor) at 20 Hz when active,
 including one clearing snapshot on release. Bound packets to 40 keys and
 require RX/TX >= 128. No devices means empty telemetry. Web UI edits one
