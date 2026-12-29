@@ -7,14 +7,6 @@
 #include <cormoran/hall/backend.h>
 #include "sleep_chain_frame.h"
 
-// Example layouts reserve key positions >=128 for the left side.
-// The BLE peripheral position bitmap only contains 16 bytes.
-#if DT_NODE_EXISTS(DT_NODELABEL(hall_requires_central)) && IS_ENABLED(CONFIG_ZMK_SPLIT) &&         \
-    IS_ENABLED(CONFIG_ZMK_SPLIT_BLE)
-BUILD_ASSERT(IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL),
-             "This transform requires the left half as BLE central");
-#endif
-
 struct chain_io {
     struct gpio_dt_spec enable, data, clock, route;
     struct adc_dt_spec adc[2];

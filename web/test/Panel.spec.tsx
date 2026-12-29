@@ -35,7 +35,7 @@ function setup(locked = false, override?: Response, layout = false) {
             activeLayoutIndex: 0,
             layouts: [
               {
-                name: "JIS",
+                name: "Test layout",
                 keys: [
                   {
                     x: 200,
@@ -245,7 +245,7 @@ it("rejects a stream acknowledgement in place of a get response", async () => {
 
 it("maps the peripheral through Studio and displays live depth and calibration", async () => {
   const { requests, callback } = setup(false, undefined, true);
-  await screen.findByText("JIS");
+  await screen.findByText("Test layout");
   const send = (page: Partial<Snapshot>) =>
     act(() =>
       callback("custom")({

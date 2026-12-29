@@ -1,9 +1,0 @@
-// SPDX-License-Identifier: MIT
-#include "jis.dtsi"
-
-&hall_sensor {
-    slot-mask = <0xfffff>;
-    second-mask = <0xfffff>;
-};
-
-&hall_transform { col-offset = <34>; };

@@ -27,8 +27,8 @@ incompatible with the earlier flat message format.
 
 ### Configure a split keyboard
 
-The supplied maps use the **left half as central** and the right half as
-peripheral. Add the following settings to your existing split configuration.
+Either half can be the central. Add the following settings to your split
+configuration and keep peripheral positions within the transport bitmap.
 Choose a split transport that leaves the scanner pins free. For a standalone
 keyboard, omit the split settings.
 
@@ -50,29 +50,41 @@ For USB, add the `studio-rpc-usb-uart` snippet to the central build. Bind
 
 ### Select the hardware and layout
 
-Remove conflicting scanner and layout definitions. Include one controller
-file and one side/layout file in each shield overlay. For example, the left
-JIS half on a XIAO nRF52840 Plus uses these files.
+Define the ADC channels, sensor wiring, layout and matrix transform in your
+keyboard's shield. Reference a device implementing the Hall backend API
+from the [scanner node](dts/bindings/cormoran,hall-kscan.yaml). For example,
+given a backend with the label `my_sensor` and an existing physical layout
+called `my_layout`, connect them in the shield overlay.
 
 ```dts
-#include <hall/xiao_ble.dtsi>
-#include <hall/left-jis.dtsi>
+/ {
+    my_scanner: hall-scanner {
+        compatible = "cormoran,hall-kscan";
+        sensor = <&my_sensor>;
+    };
+};
+
+&my_layout {
+    kscan = <&my_scanner>;
+};
 ```
 
-Use `right-jis.dtsi` on the other half. For US, use `left-us.dtsi` and
-`right-us.dtsi`. For a XIAO RP2040 Plus, select `xiao_rp2040.dtsi`.
-See the [wiring, slot table and position numbers](dts/hall/README.md).
-The Studio grid follows scan order, with shallow positions above deep ones.
+For a shared-clock shift register with active-low sleep lines, use the
+[sleep-chain binding](dts/bindings/cormoran,sleep-chain.yaml). Set
+`chain-bits` to the number of outputs. Each set bit in `slot-mask` selects
+one sensor on ADC A. Set the corresponding bit in `second-mask` when
+the same output also selects a sensor on ADC B. Columns follow increasing
+slot order, A before B, skipping unused inputs.
 
 ## Assign behaviors
 
-Each layer needs 148 bindings for JIS or 144 for US. A shallow press activates
-row 0. A deeper press also activates row 1 while keeping row 0 pressed. Release
-events occur in reverse order. This ordering also applies when a single scan
-crosses both thresholds.
+Map two positions per magnetic switch in the keyboard's matrix transform.
+Row 0 is shallow and row 1 is deep. Both rows use the same local column.
+A deeper press keeps the shallow behavior active. Release events occur in
+reverse order even when a single scan crosses both thresholds.
 
-For example, on JIS, bind SWL31 to `&kp LSHIFT` at position 0 and `&kp A` at
-position 114. A shallow press holds Shift and a deep press sends Shift+A.
+For example, bind the shallow position to `&kp LSHIFT` and its deep position
+to `&kp A`. A shallow press holds Shift and a deep press sends Shift+A.
 If the shallow binding types a character, that character is sent before the
 deep action. To use only one stage, assign `&none` to the other position.
 
@@ -125,7 +137,7 @@ affected key and reports a fault in the monitor. A failed frame releases all
 keys on that half. Check for sensor saturation within the ADC range manually.
 
 Measure the time for the sensor output to settle and for the bus to return
-to high impedance. Adjust `settle-us` and `release-us` on `&hall_sensor`.
+to high impedance. Adjust `settle-us` and `release-us` on the sleep-chain node.
 The initial 10 µs and 3 µs values are provisional. The scanner waits
 `poll-ms` (2 ms by default) after each frame.
 
