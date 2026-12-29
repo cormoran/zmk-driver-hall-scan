@@ -1,18 +1,34 @@
-# Hall Scan
+# Hall Scan web app
 
-Chrome または Edge で HTTPS か localhost 上のページを開き、USB または Bluetooth で接続します。
-Studio のロックを解除すると、共通設定が表示されます。設定対象をキーに切り替えると
-個別に設定できます。キー番号は親機が 1〜40、子機が 41〜80 です。
-各側の使用スロットを順に A、B と数え、空の入力は飛ばします。実装されていない番号も
-予約されています。保存先が RAM の場合は設定画面に注意が表示されます。
+Open the app over HTTPS or on localhost in Chrome or Edge. Connect to the
+central over USB or Bluetooth and unlock Studio to load the global thresholds.
+Use the same revision of the [firmware](../README.md) and the web app.
 
-入力モニターの閾値は作動点とは別です。通知を開始すると、指定した値以上のキーを
-表示します。全キーの値を確認する場合は 0% にしてください。校正または測定に問題がある
-キーには警告を表示します。入力値の通知周期は約 50 ms です。Web は 4 秒ごとに購読を更新し、最後の更新から 10 秒で通知が止まります。
+## Set thresholds
 
-## 開発
+Select a key to override the global shallow and deep thresholds. Clear its
+override to follow the global settings again. The app displays a warning
+when settings are stored only in RAM.
 
-Node.js 24、Git、protoc を用意し、web ディレクトリで次を実行します。
+Key IDs 1–40 belong to the central and 41–80 to the peripheral. On each half,
+count populated slots in ascending order, A before B, skipping missing
+inputs. Unused IDs in each range stay reserved. See the
+[slot table](../dts/hall/README.md) to find a switch by its PCB label.
+
+## Monitor travel
+
+Set a reporting threshold and start the monitor. This threshold is independent
+of the actuation thresholds. The monitor shows keys at or above the selected
+value and flags calibration or measurement faults. Use 0% to see all keys.
+
+Travel updates arrive about every 50 ms. The app renews the subscription
+every four seconds. The firmware stops sending updates ten seconds after
+the last renewal.
+
+## Run locally
+
+Install Node.js 24, Git and `protoc`. From the `web` directory, run the
+following commands and open the local URL printed by Vite.
 
 ```sh
 NPM_CONFIG_ALLOW_GIT=all npm ci
@@ -20,7 +36,10 @@ npm run generate
 npm run dev
 ```
 
-型定義は ../proto から生成されます。変更後は次を実行します。
+## Verify changes
+
+The TypeScript types are generated from [the protobuf definitions](../proto).
+Run these checks from the `web` directory.
 
 ```sh
 npm run lint
@@ -29,7 +48,8 @@ VITE_BASE=/ npm run build
 VITE_BASE=/zmk-driver-hall-scan/ npm run build
 ```
 
-Renode を使う E2E はモジュール直下で実行します。
+Run the Renode end-to-end test from the module root after building the
+`web_e2e` firmware.
 
 ```sh
 west zmk-web-e2e --elf build/web_e2e/zephyr/zmk.elf -- npm --prefix web run e2e
