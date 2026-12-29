@@ -16,10 +16,10 @@ Select a key to override the global shallow and deep thresholds. Clear its
 override to follow the global settings again. The app displays a warning
 when settings are stored only in RAM.
 
-Key IDs 1–40 belong to the central and 41–80 to the peripheral. On each half,
-count populated slots in ascending order, A before B, skipping missing
-inputs. Unused IDs in each range stay reserved. See the
-[slot table](../dts/hall/README.md) to find a switch by its PCB label.
+Key IDs 1–40 belong to the central and 41–80 to the peripheral. Within each
+range, IDs follow the backend's local column order. The keyboard's active
+ZMK layout supplies the corresponding key positions and legends. Unused
+IDs in each range stay reserved.
 
 ## Monitor travel
 

@@ -9,8 +9,9 @@ DT owns wiring, fallback endpoints and timing. The kscan driver normalizes
 either polarity, rejects clipped samples and narrow spans, and emits ordinary
 row 0 (shallow) and row 1 (deep) changes. Local column is the dense key index.
 Deep retains shallow. Release in reverse order with 2 percentage points of
-hysteresis. Invalid data releases both positions. Use transform offsets for
-the right half. The active matrix transform maps both stages to Studio positions.
+hysteresis. Invalid data releases both positions. The keyboard owns its wiring,
+layout and transform. The scanner queries the active ZMK transform to map
+both stages to Studio positions.
 
 C. Central owns global and per-key threshold pairs in percent, 25/75 by
 default. Keys 1..40 are central and 41..80 peripheral, 0 means global.

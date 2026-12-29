@@ -51,14 +51,14 @@ include:
     shield: renode_wired_split
     cmake-args: -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_TEST_LEVELS=y -DCONFIG_ZMK_SPLIT_RELAY_EVENT=y
 
-  - artifact: hall_ble_left
+  - artifact: hall_chain_nrf
     board: xiao_ble//zmk
     shield: tester_xiao
-    snippets: [hall-ble-left-jis, studio-rpc-usb-uart]
+    snippets: [hall-chain, studio-rpc-usb-uart]
     cmake-args: -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y -DCONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE=128 -DCONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128
 
-  - artifact: hall_rp_right
+  - artifact: hall_chain_rp
     board: xiao_rp2040//zmk
     shield: tester_xiao
-    snippet: hall-rp-right-us
+    snippet: hall-chain
     cmake-args: -DCONFIG_ZMK_HALL=y

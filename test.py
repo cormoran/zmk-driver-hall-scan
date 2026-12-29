@@ -148,14 +148,14 @@ class WestCommandsTests(unittest.TestCase):
                     ],
                     device=[],
                 ),
-                "hall_ble_left": ConfigAndDeviceTree(
+                "hall_chain_nrf": ConfigAndDeviceTree(
                     config=["CONFIG_ZMK_HALL_STUDIO_RPC=y", "CONFIG_ADC=y"],
                     device=[
                         "DT_COMPAT_HAS_OKAY_cormoran_sleep_chain",
                         "DT_COMPAT_HAS_OKAY_cormoran_hall_kscan",
                     ],
                 ),
-                "hall_rp_right": ConfigAndDeviceTree(
+                "hall_chain_rp": ConfigAndDeviceTree(
                     config=["CONFIG_ZMK_HALL=y", "CONFIG_ADC=y"],
                     device=[
                         "DT_COMPAT_HAS_OKAY_cormoran_sleep_chain",

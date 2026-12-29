@@ -1,3 +1,0 @@
-name: hall-rp-right-us
-append:
-  EXTRA_DTC_OVERLAY_FILE: hall.overlay
