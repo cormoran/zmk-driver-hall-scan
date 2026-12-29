@@ -6,4 +6,4 @@ manifest:
   projects:
     - name: zmk-feature-custom-settings
       url: https://github.com/cormoran/zmk-feature-custom-settings
-      revision: main
+      revision: 050c2b736e8bac74c3db14619a4c3f8f1a55d4f4
