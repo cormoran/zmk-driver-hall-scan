@@ -78,10 +78,3 @@ int hall_set(uint32_t key, uint32_t shallow, uint32_t deep, bool clear) {
     hall_sync();
     return 0;
 }
-
-#if IS_ENABLED(CONFIG_ARCH_POSIX) && IS_ENABLED(CONFIG_SETTINGS_NONE) && IS_ENABLED(CONFIG_ZMK_BLE)
-// The simulated BLE controller has no BT_SETTINGS backend. Initialize the
-// empty registry before ZMK registers dynamic advertising and split handlers,
-// otherwise settings_load in main discards those handlers on this ZMK branch.
-SYS_INIT(settings_subsys_init, APPLICATION, 40);
-#endif
