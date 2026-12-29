@@ -1,28 +1,62 @@
 syntax = "proto3";
 package cormoran.hall;
 
-enum Operation {
-    GET = 0;
-    SET = 1;
-    CLEAR = 2;
-    STREAM = 3;
+// Key 0 selects the global defaults. Only individual keys can be cleared.
+message GetRequest { uint32 key = 1; }
+
+message SetRequest {
+    uint32 key = 1;
+    uint32 shallow = 2;
+    uint32 deep = 3;
+}
+
+message ClearRequest { uint32 key = 1; }
+
+message StreamRequest {
+    bool enabled = 1;
+    uint32 floor = 2;
 }
 
 message Request {
-    Operation op = 1;
-    uint32 key = 2;
-    uint32 shallow = 3;
-    uint32 deep = 4;
-    bool enabled = 5;
-    uint32 floor = 6;
+    reserved 1 to 6; // Former flat request.
+    oneof request_type {
+        GetRequest get = 7;
+        SetRequest set = 8;
+        ClearRequest clear = 9;
+        StreamRequest stream = 10;
+    }
 }
 
+// Effective values after the operation, including inherited defaults.
+message Thresholds {
+    uint32 shallow = 1;
+    uint32 deep = 2;
+    bool overridden = 3;
+    bool persistent = 4;
+}
+
+message GetResponse { Thresholds thresholds = 1; }
+
+message SetResponse { Thresholds thresholds = 1; }
+
+message ClearResponse { Thresholds thresholds = 1; }
+
+message StreamResponse {
+    bool enabled = 1;
+    uint32 floor = 2;
+}
+
+message ErrorResponse { int32 code = 1; }
+
 message Response {
-    int32 error = 1;
-    uint32 shallow = 2;
-    uint32 deep = 3;
-    bool overridden = 4;
-    bool persistent = 5;
+    reserved 1 to 5; // Former flat response.
+    oneof response_type {
+        GetResponse get = 7;
+        SetResponse set = 8;
+        ClearResponse clear = 9;
+        StreamResponse stream = 10;
+        ErrorResponse error = 11;
+    }
 }
 
 message Snapshot {

@@ -10,7 +10,7 @@
         "subsystemIndex": 0,
         "payload": {
           "$type": "cormoran.hall.Request",
-          "op": "SET", "key": 41, "shallow": 31, "deep": 82
+          "set": { "key": 41, "shallow": 31, "deep": 82 }
         }
       }
     }

@@ -234,43 +234,55 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
 
     # -- The real thing: this module's own custom RPC, over USB --------------
 
-    def call(self, **kwargs):
+    def call(self, *, error=False, **kwargs):
         request = self.hall_pb2.Request(**kwargs)
         self._send_call(KNOWN_SUBSYSTEM_INDEX, request.SerializeToString())
         for _ in range(16):
             response = self._read_response()
             if response.HasField("request_response"):
                 self.assertTrue(response.request_response.custom.HasField("call"))
-                return self.hall_pb2.Response.FromString(
+                reply = self.hall_pb2.Response.FromString(
                     response.request_response.custom.call.payload
                 )
+                case = "error" if error else request.WhichOneof("request_type")
+                self.assertEqual(reply.WhichOneof("response_type"), case)
+                return getattr(reply, case)
         self.fail("missing Hall response")
 
     def test_thresholds(self):
-        pb = self.hall_pb2
-        self.assertEqual(self.call().shallow, 25)
-        reply = self.call(op=pb.SET, key=41, shallow=32, deep=84)
-        self.assertEqual(reply.error, 0)
-        self.assertTrue(reply.overridden)
-        self.assertEqual(self.call(op=pb.SET, shallow=40, deep=40).error, -22)
-        self.assertEqual(self.call(op=pb.SET, shallow=10, deep=90).error, 0)
-        self.assertEqual(self.call(key=41).deep, 84)
-        reply = self.call(op=pb.CLEAR, key=41)
-        self.assertFalse(reply.overridden)
-        self.assertEqual(reply.deep, 90)
-        self.assertEqual(self.call(op=pb.SET, shallow=25, deep=75).error, 0)
+        self.assertEqual(self.call(get={}).thresholds.shallow, 25)
+        reply = self.call(set=dict(key=41, shallow=32, deep=84))
+        self.assertTrue(reply.thresholds.overridden)
+        self.assertEqual(self.call(set=dict(shallow=10, deep=90)).thresholds.deep, 90)
+        self.assertEqual(self.call(get=dict(key=41)).thresholds.deep, 84)
+        reply = self.call(clear=dict(key=41))
+        self.assertFalse(reply.thresholds.overridden)
+        self.assertEqual(reply.thresholds.deep, 90)
+        self.call(set=dict(shallow=25, deep=75))
+
+    def test_invalid_requests(self):
+        for fields in (
+            {},
+            {"get": {"key": 256}},
+            {"set": {"shallow": 40, "deep": 40}},
+            {"clear": {}},
+            {"stream": {"enabled": True, "floor": 101}},
+        ):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.call(error=True, **fields).code, -22)
 
     def test_wired_stream(self):
         pb = self.hall_pb2
-        self.assertEqual(self.call(op=pb.STREAM, enabled=True, floor=101).error, -22)
-        self.assertEqual(self.call(op=pb.STREAM, enabled=True, floor=25).error, 0)
+        reply = self.call(stream=dict(enabled=True, floor=25))
+        self.assertTrue(reply.enabled)
+        self.assertEqual(reply.floor, 25)
         try:
             notification = self._read_response().notification.custom.custom_notification
             frame = pb.Snapshot.FromString(notification.payload)
             self.assertEqual(frame.first_key, 41)
             self.assertEqual(frame.levels, bytes([255, 25, 99]))
         finally:
-            self.assertEqual(self.call(op=pb.STREAM).error, 0)
+            self.assertFalse(self.call(stream={}).enabled)
 
 
 if __name__ == "__main__":

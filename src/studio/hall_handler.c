@@ -20,6 +20,61 @@ static struct zmk_rpc_custom_subsystem_meta meta = {
 ZMK_RPC_CUSTOM_SUBSYSTEM(cormoran__hall, &meta, handle);
 ZMK_RPC_CUSTOM_SUBSYSTEM_RESPONSE_BUFFER(cormoran__hall, cormoran_hall_Response);
 
+static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *reply) {
+    uint32_t key;
+    int rc = 0;
+    cormoran_hall_Thresholds *out;
+    switch (req->which_request_type) {
+    case cormoran_hall_Request_get_tag:
+        key = req->request_type.get.key;
+        if (key > 2 * HALL_KEYS) {
+            return -EINVAL;
+        }
+        reply->which_response_type = cormoran_hall_Response_get_tag;
+        reply->response_type.get.has_thresholds = true;
+        out = &reply->response_type.get.thresholds;
+        break;
+    case cormoran_hall_Request_set_tag: {
+        const cormoran_hall_SetRequest *set = &req->request_type.set;
+        key = set->key;
+        rc = hall_set(key, set->shallow, set->deep, false);
+        reply->which_response_type = cormoran_hall_Response_set_tag;
+        reply->response_type.set.has_thresholds = true;
+        out = &reply->response_type.set.thresholds;
+        break;
+    }
+    case cormoran_hall_Request_clear_tag:
+        key = req->request_type.clear.key;
+        rc = hall_set(key, 0, 0, true);
+        reply->which_response_type = cormoran_hall_Response_clear_tag;
+        reply->response_type.clear.has_thresholds = true;
+        out = &reply->response_type.clear.thresholds;
+        break;
+    case cormoran_hall_Request_stream_tag: {
+        const cormoran_hall_StreamRequest *stream = &req->request_type.stream;
+        if (stream->floor > 100) {
+            return -EINVAL;
+        }
+        hall_stream(stream->enabled, stream->floor);
+        reply->which_response_type = cormoran_hall_Response_stream_tag;
+        reply->response_type.stream.enabled = stream->enabled;
+        reply->response_type.stream.floor = stream->floor;
+        return 0;
+    }
+    default:
+        return -EINVAL;
+    }
+    if (rc) {
+        return rc;
+    }
+    struct hall_pair pair = hall_get(key);
+    out->shallow = pair.shallow;
+    out->deep = pair.deep;
+    out->overridden = hall_overridden(key);
+    out->persistent = IS_ENABLED(CONFIG_SETTINGS) && !IS_ENABLED(CONFIG_SETTINGS_NONE);
+    return 0;
+}
+
 static bool handle(const zmk_custom_CallRequest *raw, pb_callback_t *encode) {
     cormoran_hall_Response *reply =
         ZMK_RPC_CUSTOM_SUBSYSTEM_RESPONSE_BUFFER_ALLOCATE(cormoran__hall, encode);
@@ -28,33 +83,12 @@ static bool handle(const zmk_custom_CallRequest *raw, pb_callback_t *encode) {
     }
     cormoran_hall_Request req = cormoran_hall_Request_init_zero;
     pb_istream_t input = pb_istream_from_buffer(raw->payload.bytes, raw->payload.size);
-    if (!pb_decode(&input, cormoran_hall_Request_fields, &req) || req.key > 2 * HALL_KEYS) {
-        reply->error = -EINVAL;
-        return true;
+    int rc =
+        pb_decode(&input, cormoran_hall_Request_fields, &req) ? dispatch(&req, reply) : -EINVAL;
+    if (rc) {
+        reply->which_response_type = cormoran_hall_Response_error_tag;
+        reply->response_type.error.code = rc;
     }
-    switch (req.op) {
-    case cormoran_hall_Operation_GET:
-        break;
-    case cormoran_hall_Operation_SET:
-    case cormoran_hall_Operation_CLEAR:
-        reply->error =
-            hall_set(req.key, req.shallow, req.deep, req.op == cormoran_hall_Operation_CLEAR);
-        break;
-    case cormoran_hall_Operation_STREAM:
-        if (req.floor > 100) {
-            reply->error = -EINVAL;
-        } else {
-            hall_stream(req.enabled, req.floor);
-        }
-        break;
-    default:
-        reply->error = -EINVAL;
-    }
-    struct hall_pair pair = hall_get(req.key);
-    reply->shallow = pair.shallow;
-    reply->deep = pair.deep;
-    reply->overridden = hall_overridden(req.key);
-    reply->persistent = IS_ENABLED(CONFIG_SETTINGS) && !IS_ENABLED(CONFIG_SETTINGS_NONE);
     return true;
 }
 
