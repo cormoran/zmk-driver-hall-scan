@@ -1,9 +1,10 @@
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import "./App.css";
 import { call_rpc } from "@zmkfirmware/zmk-studio-ts-client";
 import type { Extra } from "./proto/cormoran/hall/hall";
 import { Keyboard } from "./Keyboard";
 import { legend } from "./legend";
+import { readBehavior, type BehaviorOption } from "./behaviors";
 import { connect as gattConnect } from "@zmkfirmware/zmk-studio-ts-client/transport/gatt";
 import {
   ZMKConnection,
@@ -158,8 +159,6 @@ export function Panel() {
     codec
   );
   const { lockState } = useStudioLockState();
-  const [keyId, select] = useState(0);
-  const [halves, update] = useState<Record<number, Uint8Array>>({});
   if (!ready || !subsystem)
     return (
       <section role="alert">
@@ -175,11 +174,22 @@ export function Panel() {
     );
   if (lockState === "unknown")
     return <section>Studio のロック状態を確認中…</section>;
+  return <ActivePanel call={call} index={subsystem.index} />;
+}
+
+function ActivePanel({ call, index }: { call: Call; index: number }) {
+  const [keyId, select] = useState(0);
+  const [halves, update] = useState<Record<number, Uint8Array>>({});
+  const resetSelection = useCallback(() => {
+    select(0);
+    update({});
+  }, []);
   return (
     <>
       <Keyboard
+        resetSelection={resetSelection}
         call={call}
-        index={subsystem.index}
+        index={index}
         selected={keyId}
         select={select}
         halves={halves}
@@ -211,7 +221,7 @@ export function Panel() {
         </section>
         <Monitor
           call={call}
-          index={subsystem.index}
+          index={index}
           select={select}
           halves={halves}
           update={update}
@@ -558,15 +568,6 @@ function Monitor({
   );
 }
 
-type Choice = { value: number; label: string };
-function choices(values?: { constant?: number; name: string }[]): Choice[] {
-  if (!values?.every((v) => v.constant !== undefined)) return [];
-  return values.map((v) => ({
-    value: v.constant!,
-    label: v.name || String(v.constant),
-  }));
-}
-
 function ExtraEditor({
   extra,
   primary,
@@ -579,15 +580,8 @@ function ExtraEditor({
   busy: boolean;
 }) {
   const connection = useContext(ZMKAppContext)?.state.connection;
-  const [options, setOptions] = useState<
-    Array<{
-      id: number;
-      name: string;
-      keyboard: boolean;
-      param1: Choice[];
-      param2: Choice[];
-    }>
-  >([]);
+  const [options, setOptions] = useState<BehaviorOption[]>([]);
+  const [partial, setPartial] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!connection) return;
@@ -599,26 +593,10 @@ function ExtraEditor({
       if (!ids.length) throw new Error();
       for (const id of ids) {
         if (!live) return;
-        const detail = (
-          await call_rpc(connection!, {
-            behaviors: { getBehaviorDetails: { behaviorId: id } },
-          })
-        ).behaviors?.getBehaviorDetails;
+        const option = await readBehavior(connection!, id);
         if (!live) return;
-        const parameters =
-          detail?.metadata.length === 1 ? detail.metadata[0] : undefined;
-        setOptions((old) => [
-          ...old,
-          {
-            id,
-            name: detail?.displayName || "#" + id,
-            param1: choices(parameters?.param1),
-            param2: choices(parameters?.param2),
-            keyboard: !!detail?.metadata.some((m) =>
-              m.param1.some((p) => p.hidUsage)
-            ),
-          },
-        ]);
+        if (option) setOptions((old) => [...old, option]);
+        else setPartial(true);
       }
     }
     void load().catch(() => {
@@ -684,6 +662,12 @@ function ExtraEditor({
           ))}
         </select>
       </label>
+      {partial && (
+        <p className="note">
+          一部の behavior
+          を取得できませんでした。追加動作を開き直すと再試行します。
+        </p>
+      )}
       {failed && (
         <p role="alert">
           behavior 一覧を取得できませんでした。再接続してください。
@@ -703,7 +687,7 @@ function ExtraEditor({
             <option value={0}>キーコードを指定</option>
             {codes.map((param1) => (
               <option key={param1} value={param1}>
-                {legend({ ...extra, param1 }, new Map())} ({param1 & 65535})
+                {legend({ ...extra, param1 })} ({param1 & 65535})
               </option>
             ))}
           </select>

@@ -16,6 +16,8 @@ class ActionTest(unittest.TestCase):
                     "-std=c11",
                     "-Werror",
                     "-I",
+                    Path(__file__).resolve().parents[2],
+                    "-I",
                     Path(__file__).resolve().parents[2] / "include",
                     "-xc",
                     "-",
@@ -26,6 +28,7 @@ class ActionTest(unittest.TestCase):
 #include <assert.h>
 #include <string.h>
 #include <cormoran/hall/frame.h>
+#include "src/edges.h"
 static char events[64];
 static int n;
 static void emit(uint8_t action, uint8_t col, bool down) {
@@ -33,6 +36,21 @@ static void emit(uint8_t action, uint8_t col, bool down) {
     events[n++] = (down ? "PX" : "px")[action];
 }
 int main(void) {
+    struct hall_edges q={0};
+    uint8_t col;
+    bool down;
+    edge_push(&q,39,true);
+    edge_push(&q,0,true);
+    edge_push(&q,39,false);
+    assert(edge_pop(&q,&col,&down) && col==39 && down);
+    assert(edge_pop(&q,&col,&down) && col==0 && down);
+    assert(edge_pop(&q,&col,&down) && col==39 && !down);
+    assert(!edge_pop(&q,&col,&down));
+    for(int j=1;j<40;j++)edge_push(&q,j,true);
+    for(int j=0;j<40;j++)edge_push(&q,j,false);
+    while(edge_pop(&q,&col,&down)){}
+    for(int j=0;j<5;j++)assert(!q.applied[j]);
+
     uint8_t state=0;
     struct hall_pair pair = {40,0};
 #define SAMPLE(x) hall_step(&state,7,(x),pair,emit)

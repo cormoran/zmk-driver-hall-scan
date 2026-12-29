@@ -274,6 +274,10 @@ static int disable(const struct device *dev) {
     uint8_t clear[HALL_KEYS] = {0};
     hall_publish(clear, api->count);
     k_mutex_unlock(&lock);
+#if IS_ENABLED(CONFIG_ZMK_HALL_INPUT) && !PERIPHERAL
+    // Motion timers acquire the scan lock while sampling.
+    hall_motion_reset();
+#endif
     return 0;
 }
 

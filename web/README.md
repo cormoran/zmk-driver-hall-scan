@@ -7,8 +7,9 @@ Use the same revision of the [firmware](../README.md) and the web app.
 ## Set thresholds
 
 The keyboard view uses the active Studio physical layout, layer bindings
-and each scanner's matrix transform. Each key shows its standard binding. Select another layer to inspect it. Refresh the layout after
-changing it in Studio or connecting a missing half. Key numbers remain
+and each scanner's matrix transform. Each key shows its standard binding. Select another layer to inspect it. Studio keymap notifications
+refresh the layout and clear the selected key and live readings. Refresh
+manually after connecting a missing half. Key numbers remain
 available when layout metadata is missing.
 
 Set the global primary threshold or select a key and enable its primary

@@ -20,7 +20,12 @@ jest.mock("@zmkfirmware/zmk-studio-ts-client", () => ({
   MetaError: class extends Error {},
 }));
 
-function setup(locked = false, override?: Response, layout = false) {
+function setup(
+  locked = false,
+  override?: Response,
+  layout = false,
+  motion = false
+) {
   const app = createConnectedMockZMKApp({ subsystems: ["cormoran__hall"] });
   // Deliberately return a fresh object on every render.
   const find = app.findSubsystem;
@@ -56,7 +61,9 @@ function setup(locked = false, override?: Response, layout = false) {
                 id: 0,
                 name: "Base",
                 bindings: [
-                  { behaviorId: 1, param1: 0x70004 },
+                  motion
+                    ? { behaviorId: 19, param1: 0, param2: 0 }
+                    : { behaviorId: 1, param1: 0x70004 },
                   { behaviorId: 1, param1: 0x70005 },
                 ],
               },
@@ -65,10 +72,12 @@ function setup(locked = false, override?: Response, layout = false) {
         },
       };
     }
+    if (req.behaviors?.getBehaviorDetails?.behaviorId === 15)
+      throw new Error("missing metadata");
     if (req.behaviors)
       return {
         behaviors: {
-          listAllBehaviors: { behaviors: [12, 19] },
+          listAllBehaviors: { behaviors: [12, 15, 19] },
           getBehaviorDetails:
             req.behaviors.getBehaviorDetails?.behaviorId === 19
               ? {
@@ -78,6 +87,7 @@ function setup(locked = false, override?: Response, layout = false) {
                       param1: [
                         { constant: 3, name: "Pointer" },
                         { constant: 9, name: "Fine" },
+                        { constant: 0, name: "Hall Pointer" },
                       ],
                       param2: [
                         { constant: 0, name: "+X" },
@@ -141,6 +151,28 @@ function setup(locked = false, override?: Response, layout = false) {
     )![0].callback;
   return { requests, callback };
 }
+
+it("clears the selected key when Studio locks again", async () => {
+  const { callback } = setup();
+  await screen.findByText("25%");
+  fireEvent.change(screen.getByLabelText("設定対象"), {
+    target: { value: "41" },
+  });
+  expect(screen.getByLabelText("設定対象")).toHaveValue("41");
+  act(() =>
+    callback("core")({
+      lockStateChanged: LockState.ZMK_STUDIO_CORE_LOCK_STATE_LOCKED,
+    })
+  );
+  await screen.findByText(/Studio のロックを解除/);
+  act(() =>
+    callback("core")({
+      lockStateChanged: LockState.ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED,
+    })
+  );
+  await screen.findByText("25%");
+  expect(screen.getByLabelText("設定対象")).toHaveValue("0");
+});
 
 it("waits for unlock and loads once despite re-renders", async () => {
   const { requests, callback } = setup(true);
@@ -372,4 +404,70 @@ it("selects non-contiguous Hall input IDs and directions from Studio metadata", 
     $case: "set",
     value: { key: 41, extra: { behaviorId: 19, param1: 9, param2: 3 } },
   });
+});
+
+it("shows zero-valued Hall Move metadata and clears stale selection on Studio changes", async () => {
+  const { callback } = setup(false, undefined, true, true);
+  await screen.findByText("Test layout");
+  const sensors = Uint8Array.from([0xdc, 5, 232, 3, 184, 11, 0, 0, 25, 0]);
+  act(() =>
+    callback("custom")({
+      payload: Snapshot.encode(
+        Snapshot.create({ firstKey: 1, count: 1, sensors })
+      ).finish(),
+    })
+  );
+  const key = screen.getByRole("button", {
+    name: "キー 1 Hall Move Hall Pointer +X",
+  });
+  expect(key).toHaveTextContent("+X");
+  expect(key).toHaveTextContent("#0");
+  fireEvent.click(key);
+  fireEvent.click(await screen.findByLabelText("追加動作を有効にする"));
+  await screen.findByText("Hall Move");
+  expect(screen.getByText(/一部の behavior/)).toBeVisible();
+  const calls = () =>
+    (call_rpc as jest.Mock).mock.calls.filter(
+      ([, r]) => r.behaviors?.getBehaviorDetails?.behaviorId === 19
+    ).length;
+  const before = calls();
+  act(() => callback("keymap")({ unsavedChangesStatusChanged: false }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("設定対象")).toHaveValue("0")
+  );
+  expect(screen.queryByRole("button", { name: /キー 1 Hall Move/ })).toBeNull();
+  await screen.findByText("Test layout");
+  expect(calls()).toBe(before);
+});
+
+it("expires individual ADC records while the other page stays live", async () => {
+  const { callback } = setup(false, undefined, true);
+  await screen.findByText("Test layout");
+  jest.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByText("生 ADC・校正"));
+    const send = (firstKey: number) =>
+      act(() =>
+        callback("custom")({
+          payload: Snapshot.encode(
+            Snapshot.create({
+              firstKey,
+              count: 2,
+              phase: 3,
+              sensors: Uint8Array.from([220, 5, 232, 3, 184, 11, 0, 0, 25, 0]),
+            })
+          ).finish(),
+        })
+      );
+    send(1);
+    send(2);
+    expect(screen.getByText("保存")).toBeEnabled();
+    act(() => jest.advanceTimersByTime(1500));
+    send(2);
+    act(() => jest.advanceTimersByTime(500));
+    expect(screen.getByText("保存")).toBeDisabled();
+    expect(screen.getByText(/底打ち 1 \/ 2/)).toBeVisible();
+  } finally {
+    jest.useRealTimers();
+  }
 });

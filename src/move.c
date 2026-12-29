@@ -67,7 +67,8 @@ static int watch(const zmk_event_t *eh) {
     if (next->period < 8 || next->period > 50)
         return ZMK_EV_EVENT_HANDLED;
     k_spinlock_key_t k = k_spin_lock(&lock);
-    bool restart = subscription.generation != next->generation || k_uptime_get() >= expires;
+    bool restart = subscription.generation != next->generation || !subscription.mask ||
+                   k_uptime_get() >= expires;
     subscription = *next;
     expires = k_uptime_get() + 750;
     k_spin_unlock(&lock, k);
@@ -201,64 +202,105 @@ static struct output *lookup(uint32_t id) {
     }
 }
 
-static int change(struct zmk_behavior_binding *binding, struct zmk_behavior_binding_event event,
-                  bool down) {
+static uint8_t origin(struct zmk_behavior_binding_event event) {
+#if IS_ENABLED(CONFIG_ZMK_SPLIT)
+    return event.source;
+#else
+    return ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL;
+#endif
+}
+
+// With guard held. Reject replies to the old set, but keep fresh readings
+// for the other held keys until a new sample arrives or the lease expires.
+static void changed(int index) {
+#if RELAY
+    values.levels[index] = 0;
+    generation++;
+    k_work_reschedule(&subscription, K_NO_WAIT);
+#endif
+}
+
+static void drop(int i) {
+    struct output *out = held[i].output;
+    held[i].output = NULL;
+    if (held[i].remote)
+        changed(i);
+    for (int j = 0; j < SLOTS; j++) {
+        if (held[j].output == out)
+            return;
+    }
+    k_work_cancel_delayable(&out->timer);
+    out->remainder = (struct motion){0};
+}
+
+static int press(struct zmk_behavior_binding *binding, struct zmk_behavior_binding_event event) {
     struct output *out = lookup(binding->param1);
     if (!out || binding->param2 > HALL_Y_NEG)
         return -EINVAL;
-    bool remote = false;
-#if IS_ENABLED(CONFIG_ZMK_SPLIT)
-    remote = event.source != ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL;
+    bool remote = origin(event) != ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL;
     if (remote && !RELAY)
         return -ENOTSUP;
-#endif
     k_mutex_lock(&guard, K_FOREVER);
-    struct contact *slot = NULL;
-    int count = 0;
+    int slot = -1;
+    bool active = false;
     for (int i = 0; i < SLOTS; i++) {
-        if (held[i].output == out)
-            count++;
-        if (down && !held[i].output)
-            slot = &held[i];
-        if (held[i].output == out && held[i].position == event.position &&
-            held[i].remote == remote) {
-            if (down) {
-                k_mutex_unlock(&guard);
-                return ZMK_BEHAVIOR_OPAQUE;
-            }
-            slot = &held[i];
+        if (!held[i].output)
+            slot = i;
+        if (held[i].output != out)
+            continue;
+        active = true;
+        if (held[i].position == event.position && held[i].remote == remote) {
+            k_mutex_unlock(&guard);
+            return ZMK_BEHAVIOR_OPAQUE;
         }
     }
-    if (!slot) {
+    if (slot < 0) {
         k_mutex_unlock(&guard);
-        return down ? -ENOSPC : ZMK_BEHAVIOR_OPAQUE;
+        return -ENOSPC;
     }
-    if (down) {
-        *slot = (struct contact){out, event.position, binding->param2, remote};
-        if (!count)
-            k_work_reschedule(&out->timer, K_NO_WAIT);
-    } else {
-        slot->output = NULL;
-        if (count == 1) {
-            k_work_cancel_delayable(&out->timer);
-            out->remainder = (struct motion){0};
-        }
-    }
-#if RELAY
-    if (remote) {
-        generation++;
-        fresh_until = 0;
-        k_work_reschedule(&subscription, K_NO_WAIT);
-    }
-#endif
+    held[slot] = (struct contact){out, event.position, binding->param2, remote};
+    if (remote)
+        changed(slot);
+    if (!active)
+        k_work_reschedule(&out->timer, K_NO_WAIT);
     k_mutex_unlock(&guard);
     return ZMK_BEHAVIOR_OPAQUE;
 }
-static int press(struct zmk_behavior_binding *binding, struct zmk_behavior_binding_event event) {
-    return change(binding, event, true);
+
+static void release_position(uint32_t position, uint8_t source) {
+    bool remote = source != ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL;
+    k_mutex_lock(&guard, K_FOREVER);
+    for (int i = 0; i < SLOTS; i++) {
+        if (held[i].output && held[i].position == position && held[i].remote == remote)
+            drop(i);
+    }
+    k_mutex_unlock(&guard);
 }
+
 static int release(struct zmk_behavior_binding *binding, struct zmk_behavior_binding_event event) {
-    return change(binding, event, false);
+    release_position(event.position, origin(event));
+    return ZMK_BEHAVIOR_OPAQUE;
+}
+
+// Studio can replace a binding while the switch is held. The release may
+// then invoke another behavior, and a layout switch can even remap the key.
+static int motion_event(const zmk_event_t *eh) {
+    const struct zmk_position_state_changed *pos = as_zmk_position_state_changed(eh);
+    if (pos && !pos->state)
+        release_position(pos->position, pos->source);
+    return ZMK_EV_EVENT_BUBBLE;
+}
+ZMK_LISTENER(hall_motion, motion_event);
+ZMK_SUBSCRIPTION(hall_motion, zmk_position_state_changed);
+
+// Scanner disable also covers Studio discard, which can select a layout
+// without raising a layout change event.
+void hall_motion_reset(void) {
+    k_mutex_lock(&guard, K_FOREVER);
+    for (int i = 0; i < SLOTS; i++)
+        if (held[i].output)
+            drop(i);
+    k_mutex_unlock(&guard);
 }
 
 #if IS_ENABLED(CONFIG_ZMK_BEHAVIOR_METADATA)

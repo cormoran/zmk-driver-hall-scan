@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <zephyr/kernel.h>
+#include <string.h>
+#include "edges.h"
 #include <cormoran/hall/core.h>
 #include <zmk/event_manager.h>
 #include <zephyr/logging/log.h>
@@ -53,55 +55,49 @@ static int receive(const zmk_event_t *eh) {
 ZMK_LISTENER(hall_contact_rx, receive);
 ZMK_SUBSCRIPTION(hall_contact_rx, hall_contacts);
 #endif
-#else
-static struct hall_contacts local = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
-static struct k_spinlock lock;
-static void send_contacts(struct k_work *work);
-static K_WORK_DELAYABLE_DEFINE(send_work, send_contacts);
-static void send_contacts(struct k_work *work) {
-    k_spinlock_key_t k = k_spin_lock(&lock);
-    struct hall_contacts next = local;
-    k_spin_unlock(&lock, k);
-    raise_hall_contacts(next);
-    for (int i = 0; i < sizeof(next.bits); i++) {
-        if (next.bits[i]) {
-            k_work_schedule(&send_work, K_MSEC(100));
-            break;
-        }
-    }
-}
 #endif
 #endif
 
-#if IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
-// Reconcile the latest desired state instead of dropping releases if the
-// system queue is delayed. Only this work item touches the applied bitmap.
-static ATOMIC_DEFINE(desired, HALL_KEYS);
-static uint8_t applied[HALL_KEYS / 8];
+#if IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC) ||                                                      \
+    (IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT) && !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL))
+static struct hall_edges edges;
+static struct k_spinlock lock;
+static void dispatch(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(actions, dispatch);
+
 static void dispatch(struct k_work *work) {
-    for (int i = 0; i < HALL_KEYS; i++) {
-        bool down = atomic_test_bit(desired, i);
-        uint8_t bit = BIT(i % 8);
-        if (!!(applied[i / 8] & bit) != down) {
-            applied[i / 8] ^= bit;
-            hall_invoke(i + 1, UINT8_MAX, down);
-        }
-    }
-}
-static K_WORK_DEFINE(actions, dispatch);
+    uint8_t col;
+    bool down;
+    k_spinlock_key_t k = k_spin_lock(&lock);
+    bool changed = edge_pop(&edges, &col, &down);
+    bool more = edges.count || edges.overflow;
+#if !IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
+    struct hall_contacts next = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
+    memcpy(next.bits, edges.applied, sizeof(next.bits));
 #endif
+    k_spin_unlock(&lock, k);
+#if IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
+    if (changed)
+        hall_invoke(col + 1, UINT8_MAX, down);
+#else
+    bool active = false;
+    for (int i = 0; i < sizeof(next.bits); i++)
+        active |= next.bits[i] != 0;
+    if (changed || active)
+        raise_hall_contacts(next);
+    if (active && !more)
+        k_work_schedule(&actions, K_MSEC(100));
+#endif
+    if (more)
+        k_work_reschedule(&actions, K_NO_WAIT);
+}
 
 void hall_extra(uint8_t col, bool pressed) {
-#if IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
-    atomic_set_bit_to(desired, col, pressed);
-    k_work_submit(&actions);
-#elif IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT) && !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     k_spinlock_key_t k = k_spin_lock(&lock);
-    if (pressed)
-        local.bits[col / 8] |= BIT(col % 8);
-    else
-        local.bits[col / 8] &= ~BIT(col % 8);
+    edge_push(&edges, col, pressed);
     k_spin_unlock(&lock, k);
-    k_work_reschedule(&send_work, K_NO_WAIT);
-#endif
+    k_work_reschedule(&actions, K_NO_WAIT);
 }
+#else
+void hall_extra(uint8_t col, bool pressed) {}
+#endif

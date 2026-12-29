@@ -2,7 +2,7 @@ import type { BehaviorBinding } from "@zmkfirmware/zmk-studio-ts-client/keymap";
 
 export function legend(
   binding: BehaviorBinding | undefined,
-  names: Map<number, string>
+  displayName?: string
 ) {
   if (!binding) return "–";
   const { behaviorId, param1, param2 } = binding;
@@ -56,7 +56,7 @@ export function legend(
     if (common[code]) return common[code];
     if (code >= 58 && code <= 69) return "F" + (code - 57);
   }
-  const name = names.get(behaviorId) ?? "#" + behaviorId;
+  const name = displayName ?? "#" + behaviorId;
   if (name === "None") return "–";
   if (name === "Studio Unlock") return "Unlock";
   return [

@@ -22,6 +22,9 @@ bindings and rejects edits to held extra actions. The peripheral receives
 effective thresholds, sends extra contact changes in a five-byte bitmap and
 refreshes it every 100 ms while held. A 500 ms timeout releases stale contacts.
 The central invokes extras independently of Studio and telemetry leases.
+A FIFO preserves up to 32 extra transitions in arrival order. On overflow,
+the worker reconciles the final contact states, so intermediate taps can
+be lost. Primary actions are dispatched separately.
 
 Studio Request.request_type and Response.response_type are protobuf oneofs.
 Each get, set, clear or stream request has a matching response message.
@@ -66,6 +69,9 @@ Hall Move resolves the originating switch from the active row-0 transform
 or the extra action's virtual Hall ID. Each output has an independent work
 timer, fractional remainders and a Zephyr input device. ZMK parameter
 metadata exports the device IDs and display names and four axis directions.
+A position release stops motion even if Studio has replaced its binding.
+Disabling the scanner clears all contacts and fractional motion so a layout
+change cannot carry movement into a new set of positions.
 
 On a split, the central renews a subscription every 250 ms while any remote
 binding is held. The generation changes when the requested slots change.

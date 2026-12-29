@@ -1,14 +1,16 @@
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { ZMKAppContext } from "@cormoran/zmk-studio-react-hook";
 import {
   call_rpc,
   type RpcConnection,
 } from "@zmkfirmware/zmk-studio-ts-client";
 import { legend } from "./legend";
+import { readBehavior, type BehaviorOption } from "./behaviors";
 import { Snapshot } from "./proto/cormoran/hall/hall";
 import { type Call, invoke, describe } from "./rpc";
 
 type Sensor = {
+  time: number;
   raw: number;
   up: number;
   down: number;
@@ -45,9 +47,11 @@ function mergePage(old: Halves, page: Snapshot): Halves {
     prior?.phase === phase && prior.layout === layout && prior.count === count
       ? { ...prior.keys }
       : {};
+  const time = Date.now();
   const view = new DataView(sensors.buffer, sensors.byteOffset, sensors.length);
   for (let i = 0; i < sensors.length; i += 10) {
     keys[firstKey + i / 10] = {
+      time,
       raw: view.getUint16(i, true),
       up: view.getUint16(i + 2, true),
       down: view.getUint16(i + 4, true),
@@ -72,33 +76,33 @@ async function readLayout(connection: RpcConnection, alive: () => boolean) {
   const layers = (await call_rpc(connection, { keymap: { getKeymap: true } }))
     .keymap?.getKeymap?.layers;
   if (!layers?.length) throw new Error("キーマップを取得できませんでした。");
-  const names = new Map<number, string>();
+  const behaviors = new Map<number, BehaviorOption>();
   for (const behaviorId of new Set(
     layers.flatMap((l) => l.bindings.map((b) => b.behaviorId))
   )) {
     if (!alive()) break;
-    try {
-      const detail = (
-        await call_rpc(connection, {
-          behaviors: { getBehaviorDetails: { behaviorId } },
-        })
-      ).behaviors?.getBehaviorDetails;
-      if (detail) names.set(behaviorId, detail.displayName);
-    } catch {
-      /* Behavior IDs remain usable on firmware without metadata. */
-    }
+    const behavior = await readBehavior(connection, behaviorId);
+    if (behavior) behaviors.set(behaviorId, behavior);
   }
-  return { layout, layers, names, index: info.activeLayoutIndex };
+  return { layout, layers, behaviors, index: info.activeLayoutIndex };
 }
 
 type Props = {
+  resetSelection: () => void;
   call: Call;
   index: number;
   selected: number;
   select: (id: number) => void;
   halves: Record<number, Uint8Array>;
 };
-export function Keyboard({ call, index, selected, select, halves }: Props) {
+export function Keyboard({
+  resetSelection,
+  call,
+  index,
+  selected,
+  select,
+  halves,
+}: Props) {
   const app = useContext(ZMKAppContext);
   const connection = app?.state.connection;
   const subscribe = app?.onNotification;
@@ -110,6 +114,28 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
   const [attempt, reload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [clock, tick] = useState(0);
+  const refresh = useCallback(() => {
+    setError("");
+    setSides({});
+    setData(undefined);
+    resetSelection();
+    reload((n) => n + 1);
+  }, [resetSelection]);
+  useEffect(() => {
+    if (!subscribe) return;
+    let timer: number | undefined;
+    const unsubscribe = subscribe({
+      type: "keymap",
+      callback: () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(refresh, 100);
+      },
+    });
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [subscribe, refresh]);
   useEffect(() => {
     if (!connection) return;
     let live = true;
@@ -118,6 +144,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
       try {
         const next = await readLayout(connection, () => live);
         if (live) {
+          setSides({});
           setData(next);
           setLayer(0);
         }
@@ -143,7 +170,12 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
         if (!live) return;
         try {
           const page = Snapshot.decode(payload);
-          if (page.sensors.length) setSides((old) => mergePage(old, page));
+          if (!page.sensors.length) return;
+          if (data && page.layout !== data.index) {
+            if (page.firstKey === 1) refresh();
+            return;
+          }
+          setSides((old) => mergePage(old, page));
         } catch {
           setError("ADC データを読み取れませんでした。");
         }
@@ -173,7 +205,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
       window.clearInterval(timer);
       window.clearInterval(check);
     };
-  }, [subscribe, index, call, data, adc]);
+  }, [subscribe, index, call, data, adc, refresh]);
   async function command(
     firstKey: number,
     op: "startCalibration" | "saveCalibration" | "cancelCalibration"
@@ -228,16 +260,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
             ))}
           </select>
         )}
-        <button
-          className="secondary"
-          onClick={() => {
-            setError("");
-            setSides({});
-            setData(undefined);
-            reload(attempt + 1);
-          }}
-          disabled={active}
-        >
+        <button className="secondary" onClick={refresh} disabled={active}>
           配列を再取得
         </button>
         <button className="secondary" onClick={() => select(0)}>
@@ -263,7 +286,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
             {keys.map(({ id, k, side, attrs }) => {
               const { x, y, width: w, height: h, r, rx, ry } = attrs!;
               const s = sides[side];
-              const fresh = adc && k.level !== 255 && clock - s.time < 1800;
+              const fresh = adc && k.level !== 255 && clock - k.time < 1800;
               const value =
                 fresh && s.phase === 3
                   ? k.level
@@ -271,7 +294,20 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
               const level = value <= 100 ? value : 0;
               const fault = fresh ? k.fault : value === 254;
               const captured = fresh && s.phase === 3 && k.down > 0 && !k.fault;
-              const label = legend(bindings?.[k.position], data!.names);
+              const binding = bindings?.[k.position];
+              const option = binding && data!.behaviors.get(binding.behaviorId);
+              const move = binding && option?.name === "Hall Move";
+              const direction = move
+                ? (option.param2.find((c) => c.value === binding.param2)
+                    ?.label ?? "#" + binding.param2)
+                : "";
+              const device = move
+                ? (option.param1.find((c) => c.value === binding.param1)
+                    ?.label ?? "#" + binding.param1)
+                : "";
+              const label = move
+                ? [option.name, device, direction].join(" ")
+                : legend(binding, option?.name);
               return (
                 <g
                   key={id}
@@ -308,7 +344,11 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
                     fill="#49d5b1"
                   />
                   <text x={w / 2} y={h / 2 - 5}>
-                    {label.length > 6 ? label.slice(0, 4) + "…" : label}
+                    {move
+                      ? direction
+                      : label.length > 6
+                        ? label.slice(0, 4) + "…"
+                        : label}
                   </text>
                   <text className="detail" x={w / 2} y={h / 2 + 25}>
                     {fresh
@@ -317,7 +357,9 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
                         ? "!"
                         : value <= 100
                           ? value + "%"
-                          : ""}
+                          : move
+                            ? "#" + binding.param1
+                            : ""}
                   </text>
                 </g>
               );
@@ -339,7 +381,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
             秒後に対象側の全キーを一つずつ底まで押し、緑になったことを確認して保存します。校正中はその側の磁気キー入力が停止し、3
             分で自動キャンセルされます。
           </p>
-          {sensor && sensor.level !== 255 && clock - chosen.time < 1800 && (
+          {sensor && sensor.level !== 255 && clock - sensor.time < 1800 && (
             <p className="readout">
               キー {selected} 生 ADC <b>{sensor.raw}</b> 離鍵 {sensor.up}
               底打ち {sensor.down || "未測定"} 押し込み{" "}
@@ -351,7 +393,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
           {Object.entries(sides).map(([start, s]) => {
             const first = +start;
             const done = Object.values(s.keys).filter(
-              (k) => k.down && !k.fault
+              (k) => clock - k.time < 1800 && k.down && !k.fault
             ).length;
             const stale =
               clock - s.time >= 1800 ||

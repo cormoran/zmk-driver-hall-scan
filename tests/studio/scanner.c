@@ -5,6 +5,7 @@
 #include <dt-bindings/zmk/hall_move.h>
 #include <drivers/behavior.h>
 #include <zmk/behavior.h>
+#include <zmk/events/position_state_changed.h>
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/kscan.h>
 #include <cormoran/hall/backend.h>
@@ -44,9 +45,23 @@ static void check_motion(struct k_work *work) {
         step++;
         k_work_schedule(&motion_test, K_MSEC(95));
     } else if (step == 1) {
-        move(0, 3, HALL_X_POS, false);
+        // A Studio edit can route key-up to a different behavior.
+        raise_zmk_position_state_changed(
+            (struct zmk_position_state_changed){.position = 0,
+                                                .source = ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL,
+                                                .state = false,
+                                                .timestamp = k_uptime_get()});
         move(HALL_EXTRA_POSITION + 1, 9, HALL_Y_NEG, false);
         stopped = fast_count + slow_count;
+        step++;
+        k_work_schedule(&motion_test, K_MSEC(40));
+    } else if (step == 2) {
+        if (fast_count + slow_count != stopped)
+            errors++;
+        move(0, 3, HALL_X_POS, true);
+        move(0, 9, HALL_X_POS, false);
+        move(HALL_EXTRA_POSITION + 1, 9, HALL_Y_NEG, true);
+        hall_motion_reset();
         step++;
         k_work_schedule(&motion_test, K_MSEC(40));
     } else {
