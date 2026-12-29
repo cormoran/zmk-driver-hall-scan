@@ -19,6 +19,6 @@ bool hall_read_page(struct hall_page *page) {
     page->first = 41;
     page->count = page->size = 1;
     page->phase = phase;
-    page->records[0] = (struct hall_record){1480, 1000, 3000, 0, 3, 24, 0};
+    page->records[0] = (struct hall_record){1480, 1000, 3000, 0, 0, 24, 0};
     return true;
 }

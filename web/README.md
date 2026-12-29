@@ -7,14 +7,16 @@ Use the same revision of the [firmware](../README.md) and the web app.
 ## Set thresholds
 
 The keyboard view uses the active Studio physical layout, layer bindings
-and each scanner's matrix transform. The two legends show shallow and deep
-bindings. Select another layer to inspect it. Refresh the layout after
+and each scanner's matrix transform. Each key shows its standard binding. Select another layer to inspect it. Refresh the layout after
 changing it in Studio or connecting a missing half. Key numbers remain
 available when layout metadata is missing.
 
-Select a key to override the global shallow and deep thresholds. Clear its
-override to follow the global settings again. The app displays a warning
-when settings are stored only in RAM.
+Set the global primary threshold or select a key and enable its primary
+override. Independently enable an extra behavior, choose it from Studio's
+list and supply its parameters. For key presses, use the key selector or
+enter a full encoded HID usage as parameter 1. An extra threshold below the
+primary fires first. A higher one fires second. The extra applies across
+layers. Clearing a key removes both settings and frees its pool space.
 
 Key IDs 1–40 belong to the central and 41–80 to the peripheral. Within each
 range, IDs follow the backend's local column order. The keyboard's active

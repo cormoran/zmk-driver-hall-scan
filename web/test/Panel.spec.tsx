@@ -65,7 +65,16 @@ function setup(locked = false, override?: Response, layout = false) {
         },
       };
     }
-    if (req.behaviors) return {};
+    if (req.behaviors)
+      return {
+        behaviors: {
+          listAllBehaviors: { behaviors: [12] },
+          getBehaviorDetails: {
+            displayName: "Key Press",
+            metadata: [{ param1: [{ hidUsage: {} }] }],
+          },
+        },
+      };
     if (req.core)
       return {
         core: {
@@ -86,8 +95,12 @@ function setup(locked = false, override?: Response, layout = false) {
               $case: request.$case,
               value: {
                 thresholds: {
-                  shallow: request.$case === "set" ? request.value.shallow : 25,
-                  deep: request.$case === "set" ? request.value.deep : 75,
+                  primary: request.$case === "set" ? request.value.primary : 25,
+                  globalPrimary: 25,
+                  primaryOverridden:
+                    request.$case === "set" && !!request.value.primary,
+                  extra:
+                    request.$case === "set" ? request.value.extra : undefined,
                   overridden: request.$case === "set" && request.value.key > 0,
                   persistent: true,
                 },
@@ -122,7 +135,7 @@ it("waits for unlock and loads once despite re-renders", async () => {
     })
   );
   await screen.findByText("25%");
-  fireEvent.change(screen.getByLabelText("浅押し"), {
+  fireEvent.change(screen.getByLabelText("標準閾値"), {
     target: { value: "24" },
   });
   await act(async () => {
@@ -132,13 +145,10 @@ it("waits for unlock and loads once despite re-renders", async () => {
   expect(requests[0]).toMatchObject({ $case: "get", value: { key: 0 } });
 });
 
-it("edits global and individual pairs then removes the override", async () => {
+it("edits global and individual thresholds then removes the override", async () => {
   const { requests } = setup();
-  fireEvent.change(await screen.findByLabelText("浅押し"), {
+  fireEvent.change(await screen.findByLabelText("標準閾値"), {
     target: { value: "3" },
-  });
-  fireEvent.change(screen.getByLabelText("深押し"), {
-    target: { value: "100" },
   });
   fireEvent.click(screen.getByText("全体に適用"));
   await screen.findByText("設定を反映しました");
@@ -146,21 +156,20 @@ it("edits global and individual pairs then removes the override", async () => {
     $case: "set",
     value: {
       key: 0,
-      shallow: 3,
-      deep: 100,
+      primary: 3,
     },
   });
   fireEvent.change(screen.getByLabelText("設定対象"), {
     target: { value: "41" },
   });
+  fireEvent.click(await screen.findByLabelText("標準閾値を上書き"));
   fireEvent.click(await screen.findByText("個別に適用"));
   await screen.findByText("個別設定を使用中");
   expect(requests.at(-1)).toMatchObject({
     $case: "set",
     value: {
       key: 41,
-      shallow: 25,
-      deep: 75,
+      primary: 25,
     },
   });
   fireEvent.click(screen.getByText("共通設定に戻す"));
@@ -254,7 +263,7 @@ it("maps the peripheral through Studio and displays live depth and calibration",
     );
   const sensors = Uint8Array.from([0xdc, 5, 232, 3, 184, 11, 0, 1, 25, 0]);
   send({ firstKey: 41, count: 1, sensors });
-  const key = screen.getByRole("button", { name: "キー 41 A / B" });
+  const key = screen.getByRole("button", { name: "キー 41 A" });
   expect(key).toHaveAttribute(
     "transform",
     "rotate(45 250 150) translate(200 100)"
@@ -283,4 +292,39 @@ it("maps the peripheral through Studio and displays live depth and calibration",
       value: { firstKey: 41 },
     })
   );
+});
+
+it("adds an earlier behavior without pinning the inherited primary", async () => {
+  const { requests } = setup();
+  await screen.findByText("25%");
+  fireEvent.change(screen.getByLabelText("設定対象"), {
+    target: { value: "1" },
+  });
+  fireEvent.click(await screen.findByLabelText("追加動作を有効にする"));
+  await screen.findByText("Key Press");
+  fireEvent.change(screen.getByLabelText("追加 behavior"), {
+    target: { value: "12" },
+  });
+  fireEvent.change(screen.getByLabelText("追加キー"), {
+    target: { value: String(0x70004) },
+  });
+  fireEvent.change(screen.getByLabelText("追加閾値"), {
+    target: { value: "25" },
+  });
+  expect((screen.getByText("個別に適用") as HTMLButtonElement).disabled).toBe(
+    true
+  );
+  fireEvent.change(screen.getByLabelText("追加閾値"), {
+    target: { value: "15" },
+  });
+  fireEvent.click(screen.getByText("個別に適用"));
+  await screen.findByText("設定を反映しました");
+  expect(requests.at(-1)).toMatchObject({
+    $case: "set",
+    value: {
+      key: 1,
+      primary: 0,
+      extra: { threshold: 15, behaviorId: 12, param1: 0x70004, param2: 0 },
+    },
+  });
 });

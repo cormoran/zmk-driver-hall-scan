@@ -1,80 +1,285 @@
 // SPDX-License-Identifier: MIT
 #include <string.h>
-#include <cormoran/hall/core.h>
 #include <zephyr/kernel.h>
-#include <zephyr/settings/settings.h>
-#include <stdlib.h>
+#include <zephyr/sys/byteorder.h>
+#include <cormoran/hall/core.h>
 
-static struct hall_pair bank[2 * HALL_KEYS + 1] = {{25, 75}};
-static struct k_spinlock lock;
+#define DEFAULT_PRIMARY 25
 
-static bool valid(uint32_t shallow, uint32_t deep) {
-    return shallow >= 3 && shallow < deep && deep <= 100;
+#if IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
+#include <cormoran/zmk/custom_settings.h>
+#include <drivers/behavior.h>
+#include <zmk/behavior.h>
+#include <zmk/keymap.h>
+
+/* Pages share one pool. The page limit bounds stack usage and the size of
+ * an individual settings write, not the amount reserved for a key. */
+#if CONFIG_ZMK_CUSTOM_SETTINGS_LARGE_VALUE_MAX_SIZE >= 130
+#define PAGE_KEYS 10
+#define PAGES 8
+#else
+#define PAGE_KEYS 4
+#define PAGES 20
+#endif
+#define PAGE_BYTES (13 * PAGE_KEYS)
+#define HALL_EMPTY ((struct zmk_custom_setting_value){.type = ZMK_CUSTOM_SETTING_VALUE_TYPE_BYTES})
+ZMK_CUSTOM_SETTING_LARGE_POOL_DEFINE(hall_pool, CONFIG_ZMK_HALL_POOL_SIZE);
+#define HALL_PAGE(n, _)                                                                            \
+    ZMK_CUSTOM_SETTING_DEFINE_POOLED(                                                              \
+        hall_page_##n, PAGE_BYTES, hall_pool, "cormoran__hall", "keys" #n,                         \
+        ZMK_CUSTOM_SETTING_VALUE_TYPE_BYTES, HALL_EMPTY,                                           \
+        ZMK_CUSTOM_SETTING_CONFIDENTIALITY_DEVICE_PRIVATE, ZMK_CUSTOM_SETTING_PERMISSION_SECURE,   \
+        ZMK_CUSTOM_SETTING_PERMISSION_SECURE, ZMK_CUSTOM_SETTING_NO_CONSTRAINT);
+LISTIFY(PAGES, HALL_PAGE, ())
+#define REF(n, _) &hall_page_##n
+static const struct zmk_custom_setting *const pages[] = {LISTIFY(PAGES, REF, (, ))};
+ZMK_CUSTOM_SETTING_DEFINE_POOLED(hall_default, 1, hall_pool, "cormoran__hall", "primary",
+                                 ZMK_CUSTOM_SETTING_VALUE_TYPE_BYTES, HALL_EMPTY,
+                                 ZMK_CUSTOM_SETTING_CONFIDENTIALITY_DEVICE_PRIVATE,
+                                 ZMK_CUSTOM_SETTING_PERMISSION_SECURE,
+                                 ZMK_CUSTOM_SETTING_PERMISSION_SECURE,
+                                 ZMK_CUSTOM_SETTING_NO_CONSTRAINT);
+
+#if IS_ENABLED(CONFIG_ZMK_HALL_TEST)
+size_t hall_test_used(void) { return zmk_custom_setting_large_pool_used(&hall_pool); }
+#endif
+
+static K_MUTEX_DEFINE(edit_lock);
+static uint8_t held[2 * HALL_KEYS / 8];
+
+static bool valid(uint32_t n) { return n >= 3 && n <= 100; }
+static uint8_t global(void) {
+    uint8_t value = 0;
+    return !zmk_custom_setting_read_into(&hall_default, &value, 1, NULL, NULL) && valid(value)
+               ? value
+               : DEFAULT_PRIMARY;
+}
+
+/* [key | has_extra, primary] followed by optional [extra, id16, p1_32, p2_32].
+ * Primary zero means inherit. An empty page consumes no pool region. */
+struct page {
+    uint8_t bytes[PAGE_BYTES];
+    size_t len;
+};
+static int width(const uint8_t *p) { return (*p & 128) ? 13 : 2; }
+static int load_page(int index, struct page *page) {
+    int rc = zmk_custom_setting_read_into(pages[index], page->bytes, sizeof(page->bytes),
+                                          &page->len, NULL);
+    if (rc)
+        return rc;
+    unsigned seen = 0;
+    for (size_t i = 0; i < page->len;) {
+        uint8_t *p = page->bytes + i;
+        int key = (p[0] & 127) - 1;
+        if (key < 0 || key / PAGE_KEYS != index || i + width(p) > page->len ||
+            (seen & BIT(key % PAGE_KEYS)) || (p[1] && !valid(p[1])) ||
+            (width(p) == 13 ? !valid(p[2]) || p[2] == p[1] : !p[1]))
+            return -EINVAL;
+        seen |= BIT(key % PAGE_KEYS);
+        i += width(p);
+    }
+    return 0;
+}
+
+static size_t find_key(const struct page *page, uint8_t key) {
+    size_t i = 0;
+    while (i < page->len && (page->bytes[i] & 127) != key)
+        i += width(page->bytes + i);
+    return i;
+}
+
+struct hall_setting hall_read(uint8_t key) {
+    if (!key)
+        return (struct hall_setting){.primary = global()};
+    struct page page;
+    struct hall_setting s = {0};
+    if (key > 2 * HALL_KEYS || load_page((key - 1) / PAGE_KEYS, &page))
+        return s;
+    size_t i = find_key(&page, key);
+    if (i == page.len)
+        return s;
+    const uint8_t *p = page.bytes + i;
+    s.primary = p[1];
+    if (width(p) == 13) {
+        s.extra = p[2];
+        s.behavior_id = sys_get_le16(p + 3);
+        s.param1 = sys_get_le32(p + 5);
+        s.param2 = sys_get_le32(p + 9);
+    }
+    return s;
+}
+
+static struct zmk_behavior_binding binding(struct hall_setting s) {
+    return (struct zmk_behavior_binding){
+        .behavior_dev = zmk_behavior_find_behavior_name_from_local_id(s.behavior_id),
+        .param1 = s.param1,
+        .param2 = s.param2,
+    };
+}
+
+#define MODE                                                                                       \
+    (IS_ENABLED(CONFIG_SETTINGS_NONE) ? ZMK_CUSTOM_SETTING_WRITE_MODE_MEMORY                       \
+                                      : ZMK_CUSTOM_SETTING_WRITE_MODE_PERSIST)
+// A failed flash save may have already updated the custom-settings RAM value.
+// Restore the previous payload before reporting the failure to Studio.
+static int store(const struct zmk_custom_setting *setting, const uint8_t *data, size_t size) {
+    struct page old;
+    int rc = zmk_custom_setting_read_into(setting, old.bytes, sizeof(old.bytes), &old.len, NULL);
+    if (rc)
+        return rc;
+    rc = zmk_custom_setting_write_bytes(setting, data, size, MODE);
+    if (rc) {
+        zmk_custom_setting_write_bytes(setting, old.bytes, old.len,
+                                       ZMK_CUSTOM_SETTING_WRITE_MODE_MEMORY);
+    }
+    return rc;
+}
+
+static int update(uint32_t key, struct hall_setting s) {
+    if (key > 2 * HALL_KEYS || (s.primary && !valid(s.primary)))
+        return -EINVAL;
+    struct page page;
+    if (!key) {
+        if (!s.primary || s.extra)
+            return -EINVAL;
+        for (int j = 0; j < PAGES; j++) {
+            int rc = load_page(j, &page);
+            if (rc)
+                return rc;
+            for (size_t i = 0; i < page.len;) {
+                const uint8_t *p = page.bytes + i;
+                if (width(p) == 13 && !p[1] && p[2] == s.primary)
+                    return -EEXIST;
+                i += width(p);
+            }
+        }
+        uint8_t value = s.primary;
+        return store(&hall_default, &value, 1);
+    }
+    if (held[(key - 1) / 8] & BIT((key - 1) % 8))
+        return -EBUSY;
+    if (s.extra) {
+        if (!valid(s.extra) || s.extra == (s.primary ? s.primary : global()) ||
+            s.behavior_id >= UINT16_MAX)
+            return -EINVAL;
+        struct zmk_behavior_binding b = binding(s);
+        if (!b.behavior_dev || zmk_behavior_validate_binding(&b) < 0)
+            return -EINVAL;
+    }
+    int index = (key - 1) / PAGE_KEYS;
+    int rc = load_page(index, &page);
+    if (rc)
+        return rc;
+    size_t i = find_key(&page, key);
+    uint8_t *p = page.bytes + i;
+    if (i < page.len) {
+        int n = width(p);
+        page.len -= n;
+        memmove(p, p + n, page.len - i);
+    }
+    if (s.primary || s.extra) {
+        p = page.bytes + page.len;
+        p[0] = key | (s.extra ? 128 : 0);
+        p[1] = s.primary;
+        if (s.extra) {
+            p[2] = s.extra;
+            sys_put_le16(s.behavior_id, p + 3);
+            sys_put_le32(s.param1, p + 5);
+            sys_put_le32(s.param2, p + 9);
+        }
+        page.len += width(p);
+    }
+    return store(pages[index], page.bytes, page.len);
+}
+
+int hall_set(uint32_t key, struct hall_setting s) {
+    k_mutex_lock(&edit_lock, K_FOREVER);
+    int rc = update(key, s);
+    k_mutex_unlock(&edit_lock);
+    if (!rc)
+        hall_sync();
+    return rc;
+}
+
+void hall_invoke(uint8_t key, uint8_t source, bool pressed) {
+    uint8_t *byte = &held[(key - 1) / 8], bit = BIT((key - 1) % 8);
+    k_mutex_lock(&edit_lock, K_FOREVER);
+    struct hall_setting s = hall_read(key);
+    bool changed = s.extra && !!(*byte & bit) != pressed;
+    if (changed)
+        *byte ^= bit;
+    k_mutex_unlock(&edit_lock);
+    if (!changed)
+        return;
+    struct zmk_behavior_binding b = binding(s);
+    struct zmk_behavior_binding_event event = {
+        .position = 0x40000000u + key,
+        .timestamp = k_uptime_get(),
+        .layer = zmk_keymap_highest_layer_active(),
+#if IS_ENABLED(CONFIG_ZMK_SPLIT)
+        .source = source,
+#endif
+    };
+    if (b.behavior_dev)
+        zmk_behavior_invoke_binding(&b, event, pressed);
 }
 
 struct hall_pair hall_get(uint8_t key) {
-    k_spinlock_key_t state = k_spin_lock(&lock);
-    struct hall_pair pair = bank[key <= 2 * HALL_KEYS ? key : 0];
-    if (!pair.shallow) {
-        pair = bank[0];
-    }
-    k_spin_unlock(&lock, state);
-    return pair;
+    struct hall_setting s = hall_read(key);
+    return (struct hall_pair){s.primary ? s.primary : global(), s.extra};
 }
 
-bool hall_overridden(uint8_t key) {
-    k_spinlock_key_t state = k_spin_lock(&lock);
-    bool overridden = key && key <= 2 * HALL_KEYS && bank[key].shallow;
-    k_spin_unlock(&lock, state);
-    return overridden;
-}
-
-static void assign(uint8_t key, struct hall_pair pair) {
-    k_spinlock_key_t state = k_spin_lock(&lock);
-    bank[key] = pair;
-    k_spin_unlock(&lock, state);
-}
-
-void hall_import(const struct hall_pair *pairs) {
-    for (int i = 0; i < HALL_KEYS; i++) {
-        if (!valid(pairs[i].shallow, pairs[i].deep)) {
-            return;
+void hall_thresholds(struct hall_pair *out) {
+    uint8_t primary = global();
+    for (int i = 0; i < HALL_KEYS; i++)
+        out[i] = (struct hall_pair){primary, 0};
+    for (int j = 0; j < HALL_KEYS / PAGE_KEYS; j++) {
+        struct page page;
+        if (load_page(j, &page))
+            continue;
+        for (size_t i = 0; i < page.len;) {
+            uint8_t *p = page.bytes + i;
+            out[(p[0] & 127) - 1] =
+                (struct hall_pair){p[1] ? p[1] : primary, width(p) == 13 ? p[2] : 0};
+            i += width(p);
         }
     }
-    k_spinlock_key_t state = k_spin_lock(&lock);
-    memcpy(&bank[HALL_KEYS + 1], pairs, HALL_KEYS * sizeof(*pairs));
-    k_spin_unlock(&lock, state);
 }
-
-#if IS_ENABLED(CONFIG_SETTINGS) && !IS_ENABLED(CONFIG_SETTINGS_NONE)
-static int load(const char *name, size_t len, settings_read_cb read_cb, void *arg) {
-    char *end;
-    unsigned long key = strtoul(name, &end, 10);
-    struct hall_pair pair;
-    if (end == name || *end || key > 2 * HALL_KEYS || len != sizeof(pair) ||
-        read_cb(arg, &pair, len) != sizeof(pair) || !valid(pair.shallow, pair.deep)) {
-        return -EINVAL;
+#elif IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT) && !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+// Volatile scan thresholds only. Bindings never leave the central.
+static struct hall_pair remote[HALL_KEYS];
+static struct k_spinlock lock;
+void hall_import(const struct hall_pair *pairs) {
+    for (int i = 0; i < HALL_KEYS; i++) {
+        struct hall_pair p = pairs[i];
+        if (p.primary < 3 || p.primary > 100 ||
+            (p.extra && (p.extra < 3 || p.extra > 100 || p.extra == p.primary)))
+            return;
     }
-    assign(key, pair);
-    return 0;
+    k_spinlock_key_t k = k_spin_lock(&lock);
+    memcpy(remote, pairs, sizeof(remote));
+    k_spin_unlock(&lock, k);
 }
-SETTINGS_STATIC_HANDLER_DEFINE(hall, "hall", NULL, load, NULL, NULL);
+void hall_thresholds(struct hall_pair *out) {
+    k_spinlock_key_t k = k_spin_lock(&lock);
+    memcpy(out, remote, sizeof(remote));
+    k_spin_unlock(&lock, k);
+    if (!out[0].primary)
+        for (int i = 0; i < HALL_KEYS; i++)
+            out[i].primary = DEFAULT_PRIMARY;
+}
+struct hall_pair hall_get(uint8_t key) {
+    k_spinlock_key_t k = k_spin_lock(&lock);
+    struct hall_pair p = remote[key - HALL_KEYS - 1];
+    k_spin_unlock(&lock, k);
+    if (!p.primary)
+        p.primary = DEFAULT_PRIMARY;
+    return p;
+}
+#else
+struct hall_pair hall_get(uint8_t key) { return (struct hall_pair){DEFAULT_PRIMARY, 0}; }
+void hall_thresholds(struct hall_pair *out) {
+    for (int i = 0; i < HALL_KEYS; i++)
+        out[i] = hall_get(0);
+}
 #endif
-
-int hall_set(uint32_t key, uint32_t shallow, uint32_t deep, bool clear) {
-    if (key > 2 * HALL_KEYS || (clear ? !key : !valid(shallow, deep))) {
-        return -EINVAL;
-    }
-    struct hall_pair pair = clear ? (struct hall_pair){0} : (struct hall_pair){shallow, deep};
-#if IS_ENABLED(CONFIG_SETTINGS) && !IS_ENABLED(CONFIG_SETTINGS_NONE)
-    char path[12];
-    snprintk(path, sizeof(path), "hall/%u", (unsigned)key);
-    int rc = clear ? settings_delete(path) : settings_save_one(path, &pair, sizeof(pair));
-    if (rc) {
-        return rc;
-    }
-#endif
-    assign(key, pair);
-    hall_sync();
-    return 0;
-}

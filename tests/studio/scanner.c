@@ -5,6 +5,7 @@
 #include <cormoran/hall/backend.h>
 #include <cormoran/hall/frame.h>
 
+extern size_t hall_test_used(void);
 static int frame;
 static int64_t started;
 static int sample(const struct device *dev, uint16_t *values) {
@@ -20,9 +21,9 @@ static int sample(const struct device *dev, uint16_t *values) {
         {1250, 2200}, // 25%, 80%
         {1750, 2220}, // 75%, 78% (hysteresis)
         {1730, 4095}, // 73%, clipped
-        {1720, 3000}, // release deep
-        {1220, 3000}, // release shallow
-        {2000, 3000}, // both stages at once
+        {1720, 3000}, // primary held
+        {1220, 3000}, // release primary
+        {2000, 3000}, // full travel
     };
     if (frame == ARRAY_SIZE(input)) {
         return -EIO;
@@ -50,10 +51,13 @@ static int exercise(void) {
     if (!device_is_ready(dev) || hall_level(1000, 1000, 1063, 64) != HALL_FAULT ||
         hall_level(1000, 1000, 1064, 64) != 0 || hall_level(0, 1000, 2000, 64) != HALL_FAULT ||
         hall_level(2001, 1000, 2000, 64) != 100 || hall_level(3001, 3000, 2000, 64) != 0 ||
-        hall_set(1, 3, 100, false) || !hall_overridden(1) || hall_set(1, 0, 0, true) ||
-        hall_overridden(1) || hall_get(1).shallow != 25 || hall_set(2, 40, 80, false) ||
-        hall_set(0, 2, 60, false) != -EINVAL || hall_set(81, 5, 20, false) != -EINVAL ||
-        kscan_config(dev, record) || kscan_enable_callback(dev)) {
+        hall_test_used() != 0 || hall_set(1, (struct hall_setting){.primary = 3}) ||
+        hall_test_used() != 2 || hall_read(1).primary != 3 ||
+        hall_set(1, (struct hall_setting){0}) || hall_read(1).primary || hall_test_used() != 0 ||
+        hall_get(1).primary != 25 || hall_set(2, (struct hall_setting){.primary = 40}) ||
+        hall_set(0, (struct hall_setting){.primary = 2}) != -EINVAL ||
+        hall_set(81, (struct hall_setting){.primary = 5}) != -EINVAL || kscan_config(dev, record) ||
+        kscan_enable_callback(dev)) {
         printk("Hall event test failed\n");
     }
     return 0;

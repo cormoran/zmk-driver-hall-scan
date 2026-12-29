@@ -13,18 +13,19 @@ test("Studio reads, overrides and restores a Hall key", async ({
   await expect(
     page.getByText(process.env.ZMK_WEB_E2E_DEVICE_NAME || "Module Test")
   ).toBeVisible();
-  await expect(page.getByLabel("浅押し")).toHaveValue("25");
+  await expect(page.getByLabel("標準閾値", { exact: true })).toHaveValue("25");
   await page.getByLabel("設定対象").selectOption("41");
   await expect(page.getByText("共通設定を使用中")).toBeVisible();
-  await page.getByLabel("浅押し").press("ArrowRight");
+  await page.getByLabel("標準閾値を上書き").check();
+  await page.getByLabel("標準閾値", { exact: true }).press("ArrowRight");
   await page.getByRole("button", { name: "個別に適用" }).click();
   await expect(page.getByText("設定を反映しました")).toBeVisible();
   await page.getByLabel("設定対象").selectOption("0");
-  await expect(page.getByLabel("浅押し")).toHaveValue("25");
+  await expect(page.getByLabel("標準閾値", { exact: true })).toHaveValue("25");
   await page.getByLabel("設定対象").selectOption("41");
-  await expect(page.getByLabel("浅押し")).toHaveValue("26");
+  await expect(page.getByLabel("標準閾値", { exact: true })).toHaveValue("26");
   await page.getByRole("button", { name: "共通設定に戻す" }).click();
-  await expect(page.getByLabel("浅押し")).toHaveValue("25");
+  await expect(page.getByLabel("標準閾値", { exact: true })).toHaveValue("25");
   await page.getByRole("button", { name: "通知を開始" }).click();
   await page.getByRole("button", { name: "通知を停止" }).click();
   await expect(page.getByText("通知はオフです")).toBeVisible();

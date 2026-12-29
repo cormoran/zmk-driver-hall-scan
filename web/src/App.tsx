@@ -1,6 +1,9 @@
 import { useContext, useEffect, useState } from "react";
 import "./App.css";
+import { call_rpc } from "@zmkfirmware/zmk-studio-ts-client";
+import type { Extra } from "./proto/cormoran/hall/hall";
 import { Keyboard } from "./Keyboard";
+import { legend } from "./legend";
 import { connect as gattConnect } from "@zmkfirmware/zmk-studio-ts-client/transport/gatt";
 import {
   ZMKConnection,
@@ -71,7 +74,7 @@ export default function App() {
             <div>
               <h2>キーボードを接続</h2>
               <p>
-                浅押しと深押しの閾値を調整したり、キーの押し込み量をリアルタイムで確認したりできます。
+                標準動作と追加動作の閾値を調整したり、キーの押し込み量をリアルタイムで確認したりできます。
               </p>
               {error && <p role="alert">{error}</p>}
               {isLoading ? (
@@ -259,7 +262,11 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
           ? { $case: op, value: { key: keyId } }
           : {
               $case: op,
-              value: { key: keyId, shallow: data.shallow, deep: data.deep },
+              value: {
+                key: keyId,
+                primary: keyId && !data.primaryOverridden ? 0 : data.primary,
+                extra: data.extra,
+              },
             }
       );
       setData(response);
@@ -298,33 +305,99 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
                 ? "個別設定を使用中"
                 : "共通設定を使用中"}
           </p>
-          {(["shallow", "deep"] as const).map((stage) => {
-            const shallow = stage === "shallow";
-            return (
-              <label key={stage}>
-                {shallow ? "浅押し" : "深押し"}
-                <strong>{data[stage]}%</strong>
+          {keyId !== 0 && (
+            <label>
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={data.primaryOverridden}
+                onChange={(e) => {
+                  setMessage("");
+                  setData({
+                    ...data,
+                    primaryOverridden: e.target.checked,
+                    primary: data.globalPrimary,
+                  });
+                }}
+              />
+              標準閾値を上書き
+            </label>
+          )}
+          <label>
+            標準閾値<strong>{data.primary}%</strong>
+            <input
+              aria-label="標準閾値"
+              type="range"
+              min={3}
+              max={100}
+              value={data.primary}
+              disabled={busy || (!!keyId && !data.primaryOverridden)}
+              onChange={(e) => {
+                setMessage("");
+                setData({ ...data, primary: Number(e.target.value) });
+              }}
+            />
+          </label>
+          {!!keyId && (
+            <>
+              <label>
                 <input
-                  type="range"
+                  type="checkbox"
                   disabled={busy}
-                  aria-label={shallow ? "浅押し" : "深押し"}
-                  value={data[stage]}
-                  min={shallow ? 3 : data.shallow + 1}
-                  max={shallow ? data.deep - 1 : 100}
+                  checked={!!data.extra}
                   onChange={(e) => {
-                    setData({ ...data, [stage]: Number(e.target.value) });
                     setMessage("");
+                    setData({
+                      ...data,
+                      extra: e.target.checked
+                        ? {
+                            threshold: data.primary === 75 ? 20 : 75,
+                            behaviorId: -1,
+                            param1: 0,
+                            param2: 0,
+                          }
+                        : undefined,
+                    });
                   }}
                 />
+                追加動作を有効にする
               </label>
-            );
-          })}
+              {data.extra && (
+                <ExtraEditor
+                  busy={busy}
+                  extra={data.extra}
+                  primary={data.primary}
+                  change={(extra) => {
+                    setMessage("");
+                    setData({ ...data, extra });
+                  }}
+                />
+              )}
+            </>
+          )}
           <p className="note">
             0% は離した状態、100%
-            は底まで押した状態です。深押し中も浅押しは有効です。
+            は底まで押した状態です。両方の閾値を超えると両方が有効です。
           </p>
           <div className="actions">
-            <button disabled={busy} onClick={() => apply("set")}>
+            <button
+              disabled={
+                busy ||
+                data.extra?.threshold === data.primary ||
+                (data.extra && data.extra.behaviorId < 0) ||
+                (!!keyId &&
+                  !data.primaryOverridden &&
+                  !data.extra &&
+                  !data.overridden)
+              }
+              onClick={() =>
+                apply(
+                  keyId && !data.primaryOverridden && !data.extra
+                    ? "clear"
+                    : "set"
+                )
+              }
+            >
               {keyId ? "個別に適用" : "全体に適用"}
             </button>
             {keyId !== 0 && (
@@ -482,5 +555,156 @@ function Monitor({
         </>
       )}
     </section>
+  );
+}
+
+function ExtraEditor({
+  extra,
+  primary,
+  change,
+  busy,
+}: {
+  extra: Extra;
+  primary: number;
+  change: (value: Extra) => void;
+  busy: boolean;
+}) {
+  const connection = useContext(ZMKAppContext)?.state.connection;
+  const [options, setOptions] = useState<
+    Array<{ id: number; name: string; keyboard: boolean }>
+  >([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!connection) return;
+    let live = true;
+    async function load() {
+      const ids =
+        (await call_rpc(connection!, { behaviors: { listAllBehaviors: true } }))
+          .behaviors?.listAllBehaviors?.behaviors ?? [];
+      if (!ids.length) throw new Error();
+      for (const id of ids) {
+        if (!live) return;
+        const detail = (
+          await call_rpc(connection!, {
+            behaviors: { getBehaviorDetails: { behaviorId: id } },
+          })
+        ).behaviors?.getBehaviorDetails;
+        if (!live) return;
+        setOptions((old) => [
+          ...old,
+          {
+            id,
+            name: detail?.displayName || "#" + id,
+            keyboard: !!detail?.metadata.some((m) =>
+              m.param1.some((p) => p.hidUsage)
+            ),
+          },
+        ]);
+      }
+    }
+    void load().catch(() => {
+      if (live) setFailed(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [connection]);
+  const current = options.find((o) => o.id === extra.behaviorId);
+  const codes = [
+    ...Array.from({ length: 79 }, (_, i) => i + 4),
+    ...Array.from({ length: 8 }, (_, i) => 224 + i),
+  ].map((n) => 0x70000 + n);
+  return (
+    <>
+      <label>
+        追加閾値<strong>{extra.threshold}%</strong>
+        <input
+          type="range"
+          min={3}
+          max={100}
+          aria-label="追加閾値"
+          value={extra.threshold}
+          disabled={busy}
+          onChange={(e) =>
+            change({ ...extra, threshold: Number(e.target.value) })
+          }
+        />
+      </label>
+      <p className="note">
+        {extra.threshold === primary
+          ? "標準と異なる値にしてください。"
+          : extra.threshold < primary
+            ? "浅押しで追加動作、深押しで標準動作が加わります。"
+            : "浅押しで標準動作、深押しで追加動作が加わります。"}
+      </p>
+      <label>
+        追加 behavior（全レイヤー共通）
+        <select
+          aria-label="追加 behavior"
+          value={extra.behaviorId}
+          disabled={busy}
+          onChange={(e) =>
+            change({
+              ...extra,
+              behaviorId: Number(e.target.value),
+              param1: 0,
+              param2: 0,
+            })
+          }
+        >
+          <option value={-1}>選択してください</option>
+          {!current && extra.behaviorId >= 0 && (
+            <option value={extra.behaviorId}>#{extra.behaviorId}</option>
+          )}
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {failed && (
+        <p role="alert">
+          behavior 一覧を取得できませんでした。再接続してください。
+        </p>
+      )}
+      {current?.keyboard && (
+        <label>
+          キー
+          <select
+            aria-label="追加キー"
+            value={codes.includes(extra.param1) ? extra.param1 : 0}
+            disabled={busy}
+            onChange={(e) =>
+              change({ ...extra, param1: Number(e.target.value) })
+            }
+          >
+            <option value={0}>キーコードを指定</option>
+            {codes.map((param1) => (
+              <option key={param1} value={param1}>
+                {legend({ ...extra, param1 }, new Map())} ({param1 & 65535})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {(["param1", "param2"] as const).map((field, i) => (
+        <label key={field}>
+          引数 {i + 1}（未使用は 0）
+          <input
+            type="number"
+            min={0}
+            max={4294967295}
+            disabled={busy}
+            value={extra[field]}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isInteger(n) && n >= 0 && n <= 4294967295)
+                change({ ...extra, [field]: n });
+            }}
+          />
+        </label>
+      ))}
+    </>
   );
 }

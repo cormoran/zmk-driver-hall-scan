@@ -68,7 +68,7 @@ void hall_notify(uint8_t start, const uint8_t *levels, uint8_t count) {
 #define raise_hall_config(config) do { \
     assert(config.remaining_ms == 9950); \
     assert(config.floor == 30); \
-    assert(config.pairs[39].deep == 97); \
+    assert(config.pairs[39].extra == 97); \
 } while (0)
 #include "src/stream.c"
 
@@ -77,7 +77,7 @@ int main(void) {
     report(NULL);
     assert(!sent);
 #if HALL_CENTRAL
-    bank[39].deep = 97;
+    bank[39].extra = 97;
     hall_stream(true, 30);
     assert(sync_work == K_NO_WAIT);
     now = 50;
@@ -86,7 +86,7 @@ int main(void) {
     struct hall_config config = {.floor = 30, .remaining_ms = 10000};
     config.pairs[0] = (struct hall_pair){31,82};
     receive_config(&config);
-    assert(hall_get(41).deep == 82);
+    assert(hall_get(41).extra == 82);
 #endif
     assert(!sent);
     report(NULL);

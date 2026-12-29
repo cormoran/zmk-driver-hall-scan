@@ -5,7 +5,7 @@
 enum hall_action { WATCH, POSITIONS, START, SAVE, CANCEL };
 struct hall_record {
     uint16_t raw, up, down;
-    uint8_t shallow, deep, level, fault;
+    uint8_t position, reserved, level, fault;
 };
 struct hall_page {
     uint8_t source, first, count, phase, layout, saved, size;

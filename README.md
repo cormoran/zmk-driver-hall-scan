@@ -1,9 +1,8 @@
 # zmk-driver-hall-scan
 
-Use two standard ZMK key positions for each magnetic switch. Assign a behavior
-to a shallow press and another to a deep press, then adjust their actuation
-thresholds in the [web app](web/README.md). On a split keyboard, each MCU
-scans its own sensors and sends key events through ZMK's usual input path.
+Use one standard ZMK key position per magnetic switch. Configure an optional
+second behavior and individual actuation thresholds in the [web app](web/README.md).
+Each half scans its own sensors. Standard keys use the normal ZMK input path.
 
 ## Add the module
 
@@ -78,15 +77,19 @@ slot order, A before B, skipping unused inputs.
 
 ## Assign behaviors
 
-Map two positions per magnetic switch in the keyboard's matrix transform.
-Row 0 is shallow and row 1 is deep. Both rows use the same local column.
-A deeper press keeps the shallow behavior active. Release events occur in
-reverse order even when a single scan crosses both thresholds.
+Map row 0 once per switch. The column is the local sensor index. Bind the
+primary action in the ordinary ZMK keymap, including any layer overrides.
+The optional extra binding is shared across layers and runs on the central
+through ZMK's behavior API. It does not occupy a keymap or combo position.
 
-For example, bind the shallow position to `&kp LSHIFT` and its deep position
-to `&kp A`. A shallow press holds Shift and a deep press sends Shift+A.
-If the shallow binding types a character, that character is sent before the
-deep action. To use only one stage, assign `&none` to the other position.
+For example, bind A in the keymap and set its primary threshold to 40%.
+Add Left Shift at 20% to press Shift first. Set the extra threshold to 70%
+to activate it after A instead. Both actions remain active at full travel.
+Typing at the first threshold takes effect immediately.
+
+Upgrade both halves and the web app together. Remove the old second row
+from the layout, transform and keymap. Reset any saved Studio keymap that
+uses the previous position numbering. Old threshold pairs are ignored.
 
 ## Switch layouts
 
@@ -144,10 +147,17 @@ The initial 10 µs and 3 µs values are provisional. The scanner waits
 ## Adjust thresholds and monitor travel
 
 [Start the web app](web/README.md) and connect to the central in Chrome or
-Edge. The default shallow and deep thresholds are 25% and 75%. Set the
-shallow threshold to at least 3% and the deep threshold above it, up to 100%.
-Each stage releases when travel falls below its threshold minus two percentage
-points. Clear a per-key override to restore the global thresholds.
+Edge. The default primary threshold is 25%. Each threshold accepts 3–100%.
+The extra threshold must differ from the effective primary threshold. Each
+action releases below its own threshold minus two percentage points.
+
+Hall Studio enables the custom-settings dependency. It stores only configured
+keys in a shared pool. A primary override uses 2 bytes. An extra binding uses
+13 bytes including both parameters and the optional primary override. Clearing
+a key frees its payload. The global setting uses one byte when saved. The
+pool reserves a fixed RAM budget (`CONFIG_ZMK_HALL_POOL_SIZE`, default 320
+bytes). Increase this to 1041 for 80 extra bindings and the global setting.
+The sizes exclude descriptor, page and flash metadata. Calibration is separate.
 
 The central saves changes when persistent storage is available. The peripheral
 starts with defaults and applies the central's settings after synchronization.

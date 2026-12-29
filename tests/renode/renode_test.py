@@ -249,16 +249,46 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
                 return getattr(reply, case)
         self.fail("missing Hall response")
 
+    def test_extra_binding(self):
+        def behaviors(**args):
+            req = self.studio_pb2.Request(request_id=42, behaviors=args)
+            self.studio.send(req.SerializeToString())
+            return self._read_response().request_response.behaviors
+
+        for local_id in behaviors(list_all_behaviors=True).list_all_behaviors.behaviors:
+            detail = behaviors(get_behavior_details=dict(behavior_id=local_id))
+            if detail.get_behavior_details.display_name == "Key Press":
+                break
+        else:
+            self.fail("missing Key Press behavior")
+        extra = dict(behavior_id=local_id, threshold=12, param1=0x70004)
+        try:
+            result = self.call(set=dict(key=1, extra=extra)).thresholds
+            self.assertFalse(result.primary_overridden)
+            self.assertEqual(result.extra.param1, 0x70004)
+            self.assertEqual(self.call(error=True, set=dict(primary=12)).code, -17)
+            self.call(set=dict(primary=10))
+            result = self.call(get=dict(key=1)).thresholds
+            self.assertEqual((result.primary, result.extra.threshold), (10, 12))
+            self.call(set=dict(key=2, primary=32))
+            self.call(clear=dict(key=1))
+            self.assertFalse(self.call(get=dict(key=1)).thresholds.HasField("extra"))
+            self.assertEqual(self.call(get=dict(key=2)).thresholds.primary, 32)
+        finally:
+            self.call(clear=dict(key=1))
+            self.call(clear=dict(key=2))
+            self.call(set=dict(primary=25))
+
     def test_thresholds(self):
-        self.assertEqual(self.call(get={}).thresholds.shallow, 25)
-        reply = self.call(set=dict(key=41, shallow=32, deep=84))
+        self.assertEqual(self.call(get={}).thresholds.primary, 25)
+        reply = self.call(set=dict(key=41, primary=32))
         self.assertTrue(reply.thresholds.overridden)
-        self.assertEqual(self.call(set=dict(shallow=10, deep=90)).thresholds.deep, 90)
-        self.assertEqual(self.call(get=dict(key=41)).thresholds.deep, 84)
+        self.assertEqual(self.call(set=dict(primary=90)).thresholds.primary, 90)
+        self.assertEqual(self.call(get=dict(key=41)).thresholds.primary, 32)
         reply = self.call(clear=dict(key=41))
         self.assertFalse(reply.thresholds.overridden)
-        self.assertEqual(reply.thresholds.deep, 90)
-        self.call(set=dict(shallow=25, deep=75))
+        self.assertEqual(reply.thresholds.primary, 90)
+        self.call(set=dict(primary=25))
 
     def test_invalid_requests(self):
         for fields in (
@@ -267,7 +297,7 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
             {"cancel_calibration": {"first_key": 81}},
             {},
             {"get": {"key": 256}},
-            {"set": {"shallow": 40, "deep": 40}},
+            {"set": {"primary": 40, "key": 1, "extra": {"threshold": 40}}},
             {"clear": {}},
             {"stream": {"enabled": True, "floor": 101}},
         ):

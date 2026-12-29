@@ -49,8 +49,7 @@ static void publish(struct k_work *work) {
         if (atomic_get(&positions_only)) {
             for (int i = 0; i < page.size; i++) {
                 struct hall_record *record = &page.records[i];
-                *record = (struct hall_record){
-                    .shallow = record->shallow, .deep = record->deep, .level = 255};
+                *record = (struct hall_record){.position = record->position, .level = 255};
             }
         }
 #if RELAY && !CENTRAL

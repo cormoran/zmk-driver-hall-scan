@@ -8,6 +8,14 @@ config ZMK_HALL_STUDIO_RPC
     bool "Configure Hall thresholds and monitor travel in ZMK Studio"
     depends on ZMK_STUDIO
     select ZMK_HALL
+    select ZMK_CUSTOM_SETTINGS
+    select ZMK_CUSTOM_SETTINGS_LARGE_VALUES
+
+config ZMK_HALL_POOL_SIZE
+    int "Shared byte budget for Hall overrides"
+    depends on ZMK_HALL_STUDIO_RPC
+    default 320
+    range 64 1100
 
 config ZMK_HALL_TEST
     bool "Run the native Hall scanner fixture"

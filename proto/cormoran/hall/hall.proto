@@ -4,10 +4,17 @@ package cormoran.hall;
 // Key 0 selects the global defaults. Only individual keys can be cleared.
 message GetRequest { uint32 key = 1; }
 
+message Extra {
+    uint32 threshold = 1;
+    uint32 behavior_id = 2;
+    uint32 param1 = 3;
+    uint32 param2 = 4;
+}
+
 message SetRequest {
     uint32 key = 1;
-    uint32 shallow = 2;
-    uint32 deep = 3;
+    uint32 primary = 2; // Zero inherits the global threshold for an individual key.
+    Extra extra = 4;
 }
 
 message ClearRequest { uint32 key = 1; }
@@ -48,8 +55,10 @@ message Request {
 
 // Effective values after the operation, including inherited defaults.
 message Thresholds {
-    uint32 shallow = 1;
-    uint32 deep = 2;
+    uint32 primary = 1;
+    uint32 global_primary = 2;
+    bool primary_overridden = 5;
+    Extra extra = 6;
     bool overridden = 3;
     bool persistent = 4;
 }

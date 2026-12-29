@@ -7,37 +7,40 @@ B. A backend presents a complete array of 12-bit samples in local slot order
 (A then B, skip holes). A different ADC multiplexer can provide the same API.
 DT owns wiring, fallback endpoints and timing. The kscan driver normalizes
 either polarity, rejects clipped samples and narrow spans, and emits ordinary
-row 0 (shallow) and row 1 (deep) changes. Local column is the dense key index.
-Deep retains shallow. Release in reverse order with 2 percentage points of
-hysteresis. Invalid data releases both positions. The keyboard owns its wiring,
-layout and transform. The scanner queries the active ZMK transform to map
-both stages to Studio positions.
+row 0 transitions only. Each switch has one standard ZMK position.
+Two state bits track the primary and optional extra action independently,
+with two percentage points of hysteresis. Faults release both actions.
+The scanner maps the active transform's row 0 to Studio positions.
 
-C. Central owns global and per-key threshold pairs in percent, 25/75 by
-default. Keys 1..40 are central and 41..80 peripheral, 0 means global.
-Persist explicit edits with Zephyr settings when enabled. Use one atomic pair
-per record and a dedicated secured RPC for cross-field validation. Sync a
-complete peripheral bank by split relay periodically for reconnects. No raw
-scan traffic across the link when monitoring is off.
+C. Key 0 controls the global default (25%). Keys 1..40 are central and
+41..80 peripheral. The central stores sparse pages in a private shared
+custom-settings pool. A two-byte record contains a key ID and optional
+primary threshold (zero inherits). A high bit on the ID adds an extra
+threshold, a little-endian 16-bit ZMK behavior ID and two 32-bit parameters.
+Absence of a record means full inheritance. The secured Hall RPC validates
+bindings and rejects edits to held extra actions. The peripheral receives
+effective thresholds, sends extra contact changes in a five-byte bitmap and
+refreshes it every 100 ms while held. A 500 ms timeout releases stale contacts.
+The central invokes extras independently of Studio and telemetry leases.
 
 Studio Request.request_type and Response.response_type are protobuf oneofs.
 Each get, set, clear or stream request has a matching response message.
 Get, set and clear return effective Thresholds including inheritance and
 persistence. Stream acknowledges enabled and floor for both halves.
 Invalid or missing operations return ErrorResponse with a negative errno.
-Require 3 <= shallow < deep <= 100. STREAM uses an independent inclusive
+Require distinct thresholds in 3..100. STREAM uses an independent inclusive
 0..100 floor and a renewable 10 s lease. Each notification is one half's
 snapshot (0..100 percent, 254 fault, 255 below floor) at 20 Hz when active,
 including one clearing snapshot on release. Bound packets to 40 keys and
 require RX/TX >= 128. No devices means empty telemetry. Web UI edits one
-pair, resets inheritance and renders live bars. Keep the codec stable.
+key, restores inheritance and renders live bars.
 
 D. Diagnostics uses a separate 10 s lease. The browser briefly requests
 positions_only pages on connection, then subscribes to measurements only
 while the ADC panel is open. Each side cycles through up to eight sensors
 per 60 ms page. Snapshot.sensors consists of little-endian 16-bit sample,
-release and bottom codes, followed by one byte each for shallow position,
-deep position, travel and fault. Position 255 means unmapped. Snapshot.count
+release and bottom codes, followed by one byte each for position,
+a reserved byte, travel and fault. Position 255 means unmapped. Snapshot.count
 is the active sensor count on that side. Backends return zero for the full
 frame or a positive active count for a shorter layout. A negative error
 invalidates the frame.

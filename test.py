@@ -91,7 +91,11 @@ class WestCommandsTests(unittest.TestCase):
                 check=True,
             )
             subprocess.run([exe], check=True)
-        for case in ("hardware/test_chain.py", "host/test_stream.py"):
+        for case in (
+            "hardware/test_chain.py",
+            "host/test_stream.py",
+            "host/test_actions.py",
+        ):
             subprocess.run(["python3", THIS_DIR / "tests" / case], check=True)
 
     def test_zmk_build(self):

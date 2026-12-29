@@ -38,7 +38,16 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
     case cormoran_hall_Request_set_tag: {
         const cormoran_hall_SetRequest *set = &req->request_type.set;
         key = set->key;
-        rc = hall_set(key, set->shallow, set->deep, false);
+        struct hall_setting s = {.primary = set->primary};
+        if (set->has_extra) {
+            if (!set->extra.threshold)
+                return -EINVAL;
+            s.extra = set->extra.threshold;
+            s.behavior_id = set->extra.behavior_id;
+            s.param1 = set->extra.param1;
+            s.param2 = set->extra.param2;
+        }
+        rc = hall_set(key, s);
         reply->which_response_type = cormoran_hall_Response_set_tag;
         reply->response_type.set.has_thresholds = true;
         out = &reply->response_type.set.thresholds;
@@ -46,7 +55,7 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
     }
     case cormoran_hall_Request_clear_tag:
         key = req->request_type.clear.key;
-        rc = hall_set(key, 0, 0, true);
+        rc = hall_set(key, (struct hall_setting){0});
         reply->which_response_type = cormoran_hall_Response_clear_tag;
         reply->response_type.clear.has_thresholds = true;
         out = &reply->response_type.clear.thresholds;
@@ -81,10 +90,17 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
     if (rc) {
         return rc;
     }
-    struct hall_pair pair = hall_get(key);
-    out->shallow = pair.shallow;
-    out->deep = pair.deep;
-    out->overridden = hall_overridden(key);
+    struct hall_setting s = hall_read(key);
+    out->global_primary = hall_read(0).primary;
+    out->primary = s.primary ? s.primary : out->global_primary;
+    out->primary_overridden = key && s.primary;
+    out->overridden = out->primary_overridden || s.extra;
+    out->has_extra = s.extra != 0;
+    if (s.extra)
+        out->extra = (cormoran_hall_Extra){.threshold = s.extra,
+                                           .behavior_id = s.behavior_id,
+                                           .param1 = s.param1,
+                                           .param2 = s.param2};
     out->persistent = IS_ENABLED(CONFIG_SETTINGS) && !IS_ENABLED(CONFIG_SETTINGS_NONE);
     return 0;
 }

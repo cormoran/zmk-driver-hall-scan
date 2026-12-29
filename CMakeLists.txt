@@ -1,6 +1,6 @@
 zephyr_include_directories(include)
 if(CONFIG_ZMK_HALL)
-    target_sources(app PRIVATE src/settings.c src/stream.c src/diagnostics.c)
+    target_sources(app PRIVATE src/settings.c src/extra.c src/stream.c src/diagnostics.c)
     target_sources_ifdef(CONFIG_BOARD_NRF52_BSIM app PRIVATE tests/ble/bsim.c)
     target_sources_ifdef(CONFIG_ZMK_HALL_TEST app PRIVATE tests/studio/scanner.c)
     target_sources_ifdef(CONFIG_ZMK_HALL_TEST_LEVELS app PRIVATE tests/renode/levels.c)

@@ -3,7 +3,7 @@
 
 #include <cormoran/hall/core.h>
 
-typedef void (*hall_event_fn)(uint8_t row, uint8_t col, bool pressed);
+typedef void (*hall_event_fn)(uint8_t action, uint8_t col, bool pressed);
 
 /* Return travel in percent or HALL_FAULT. Check rails before clamping. */
 static inline uint8_t hall_level(int sample, int released, int bottom, int min_span) {
@@ -16,22 +16,25 @@ static inline uint8_t hall_level(int sample, int released, int bottom, int min_s
     return percent < 0 ? 0 : percent > 100 ? 100 : percent;
 }
 
-/* Stage count is also the next row to press. A fast stroke may cross both. */
-static inline void hall_step(uint8_t *stage, uint8_t col, uint8_t level, struct hall_pair pair,
+/* Independent contacts. Cross both in travel order on a fast stroke. */
+static inline void hall_step(uint8_t *state, uint8_t col, uint8_t level, struct hall_pair pair,
                              hall_event_fn emit) {
-    uint8_t target = 0;
-    if (level <= 100) {
-        if (level >= pair.shallow - (*stage >= 1 ? 2 : 0)) {
-            target = 1;
-        }
-        if (level >= pair.deep - (*stage == 2 ? 2 : 0)) {
-            target = 2;
-        }
+    uint8_t limits[] = {pair.primary, pair.extra};
+    uint8_t next = 0;
+    for (int i = 0; i < 2; i++) {
+        if (level <= 100 && limits[i] && level >= limits[i] - ((*state & (1 << i)) ? 2 : 0))
+            next |= 1 << i;
     }
-    while (*stage > target) {
-        emit(--*stage, col, false);
+    int first = pair.extra < pair.primary;
+    for (int i = 0; i < 2; i++) {
+        int action = first ^ 1 ^ i;
+        if ((*state & ~next) & (1 << action))
+            emit(action, col, false);
     }
-    while (*stage < target) {
-        emit((*stage)++, col, true);
+    for (int i = 0; i < 2; i++) {
+        int action = first ^ i;
+        if ((next & ~*state) & (1 << action))
+            emit(action, col, true);
     }
+    *state = next;
 }

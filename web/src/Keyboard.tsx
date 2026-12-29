@@ -4,7 +4,7 @@ import {
   call_rpc,
   type RpcConnection,
 } from "@zmkfirmware/zmk-studio-ts-client";
-import type { BehaviorBinding } from "@zmkfirmware/zmk-studio-ts-client/keymap";
+import { legend } from "./legend";
 import { Snapshot } from "./proto/cormoran/hall/hall";
 import { type Call, invoke, describe } from "./rpc";
 
@@ -12,8 +12,7 @@ type Sensor = {
   raw: number;
   up: number;
   down: number;
-  shallow: number;
-  deep: number;
+  position: number;
   level: number;
   fault: boolean;
 };
@@ -52,8 +51,7 @@ function mergePage(old: Halves, page: Snapshot): Halves {
       raw: view.getUint16(i, true),
       up: view.getUint16(i + 2, true),
       down: view.getUint16(i + 4, true),
-      shallow: sensors[i + 6],
-      deep: sensors[i + 7],
+      position: sensors[i + 6],
       level: sensors[i + 8],
       fault: !!sensors[i + 9],
     };
@@ -62,72 +60,6 @@ function mergePage(old: Halves, page: Snapshot): Halves {
     ...old,
     [first]: { keys, count, phase, result, layout, saved, time: Date.now() },
   };
-}
-
-function legend(
-  binding: BehaviorBinding | undefined,
-  names: Map<number, string>
-) {
-  if (!binding) return "–";
-  const { behaviorId, param1, param2 } = binding;
-  const code = param1 & 65535;
-  if (param1 >>> 16 === 7) {
-    if (code >= 4 && code <= 29) return String.fromCharCode(code + 61);
-    if (code >= 30 && code <= 39) return String((code - 29) % 10);
-    const common: Record<number, string> = {
-      40: "Enter",
-      41: "Esc",
-      42: "⌫",
-      43: "Tab",
-      44: "Space",
-      45: "-",
-      46: "=",
-      47: "[",
-      48: "]",
-      49: "\\",
-      50: "#",
-      51: ";",
-      52: "'",
-      53: "`",
-      54: ",",
-      55: ".",
-      56: "/",
-      57: "Caps",
-      73: "Ins",
-      74: "Home",
-      75: "PgUp",
-      76: "Del",
-      77: "End",
-      78: "PgDn",
-      79: "→",
-      80: "←",
-      81: "↓",
-      82: "↑",
-      135: "ろ",
-      136: "かな",
-      137: "¥",
-      138: "変換",
-      139: "無変換",
-      224: "Ctrl",
-      225: "Shift",
-      226: "Alt",
-      227: "GUI",
-      228: "Ctrl",
-      229: "Shift",
-      230: "Alt",
-      231: "GUI",
-    };
-    if (common[code]) return common[code];
-    if (code >= 58 && code <= 69) return "F" + (code - 57);
-  }
-  const name = names.get(behaviorId) ?? "#" + behaviorId;
-  if (name === "None") return "–";
-  if (name === "Studio Unlock") return "Unlock";
-  return [
-    name,
-    ...(param1 || param2 ? [param1] : []),
-    ...(param2 ? [param2] : []),
-  ].join(" ");
 }
 
 async function readLayout(connection: RpcConnection, alive: () => boolean) {
@@ -263,7 +195,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
             id: +id,
             k,
             side: +first,
-            attrs: data?.layout.keys[k.shallow],
+            attrs: data?.layout.keys[k.position],
           }))
         : []
     )
@@ -339,14 +271,13 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
               const level = value <= 100 ? value : 0;
               const fault = fresh ? k.fault : value === 254;
               const captured = fresh && s.phase === 3 && k.down > 0 && !k.fault;
-              const label = legend(bindings?.[k.shallow], data!.names);
-              const deep = legend(bindings?.[k.deep], data!.names);
+              const label = legend(bindings?.[k.position], data!.names);
               return (
                 <g
                   key={id}
                   role="button"
                   tabIndex={0}
-                  aria-label={`キー ${id} ${label} / ${deep}`}
+                  aria-label={`キー ${id} ${label}`}
                   aria-pressed={id === selected}
                   transform={`rotate(${r / 100} ${rx} ${ry}) translate(${x} ${y})`}
                   onClick={() => select(id)}
@@ -357,7 +288,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
                     }
                   }}
                 >
-                  <title>{`#${id} 浅 ${label} 深 ${deep}`}</title>
+                  <title>{`#${id} ${label}`}</title>
                   <rect
                     className="cap"
                     x="4"
@@ -386,9 +317,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
                         ? "!"
                         : value <= 100
                           ? value + "%"
-                          : deep.length > 7
-                            ? deep.slice(0, 6) + "…"
-                            : deep}
+                          : ""}
                   </text>
                 </g>
               );
@@ -401,7 +330,7 @@ export function Keyboard({ call, index, selected, select, halves }: Props) {
         </p>
       )}
       <p className="note">
-        キーを選択して作動点を調整できます。上段は浅押し、下段は深押しの割り当てです。通知中は背景の高さが押し込み量を示します。
+        キーを選択して作動点を調整できます。表示は標準キーマップの割り当てです。通知中は背景の高さが押し込み量を示します。
       </p>
       {adc && (
         <>

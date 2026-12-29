@@ -153,8 +153,8 @@ bool hall_read_page(struct hall_page *page) {
         uint8_t level = hall_level(samples[i], p.up, p.down, cal.span);
         bool fault = !samples[i] || samples[i] >= 4095 ||
                      (cal.phase == CAPTURE ? cal.keys[i].clipped : level == HALL_FAULT);
-        page->records[j] = (struct hall_record){samples[i],     p.up,  p.down, position(0, i),
-                                                position(1, i), level, fault};
+        page->records[j] =
+            (struct hall_record){samples[i], p.up, p.down, position(0, i), 0, level, fault};
     }
     if (cursor == cal.count)
         cursor = 0;
@@ -162,16 +162,16 @@ bool hall_read_page(struct hall_page *page) {
     return true;
 }
 
-static void emit(uint8_t row, uint8_t col, bool pressed) {
+static void emit(uint8_t action, uint8_t col, bool pressed) {
     struct scanner_data *data = active_scanner->data;
-    data->listener(active_scanner, row, col, pressed);
+    if (action)
+        hall_extra(col, pressed);
+    else
+        data->listener(active_scanner, 0, col, pressed);
 }
 
 static void run(void *arg, void *unused1, void *unused2) {
-    const int first = IS_ENABLED(CONFIG_ZMK_SPLIT) && !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-                          ? HALL_KEYS + 1
-                          : 1;
-
+    struct hall_pair limits[HALL_KEYS];
     uint8_t levels[HALL_KEYS];
     for (;;) {
         k_sem_take(&wake, K_FOREVER);
@@ -195,12 +195,13 @@ static void run(void *arg, void *unused1, void *unused2) {
             }
             if (!calibrate(&cal, samples, stages, now))
                 result = -EINVAL;
+            hall_thresholds(limits);
             for (int i = 0; i < api->count; i++) {
                 levels[i] = i >= cal.count ? 0
                                            : hall_level(samples[i], cal.live[i].up,
                                                         cal.live[i].down, cal.span);
-                hall_step(&stages[i], i, cal.phase == IDLE ? levels[i] : HALL_FAULT,
-                          hall_get(first + i), emit);
+                hall_step(&stages[i], i, cal.phase == IDLE ? levels[i] : HALL_FAULT, limits[i],
+                          emit);
             }
             hall_publish(levels, cal.count);
             k_mutex_unlock(&lock);
@@ -243,8 +244,10 @@ static int disable(const struct device *dev) {
     const struct scanner_config *cfg = dev->config;
     const struct hall_backend_api *api = cfg->sensor->api;
     cal.count = 0;
+    struct hall_pair limits[HALL_KEYS];
+    hall_thresholds(limits);
     for (int i = 0; i < api->count; i++) {
-        hall_step(&stages[i], i, HALL_FAULT, (struct hall_pair){0}, emit);
+        hall_step(&stages[i], i, HALL_FAULT, limits[i], emit);
     }
     active_scanner = NULL;
     uint8_t clear[HALL_KEYS] = {0};
