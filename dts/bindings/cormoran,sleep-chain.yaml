@@ -1,0 +1,48 @@
+description: |
+  Shared-clock 74HC595 chain controlling active-low Hall sensor SLEEP
+  lines. Every populated output drives one sensor on bus A and optionally
+  another on B. Disabled outputs must be pulled high externally.
+
+compatible: "cormoran,sleep-chain"
+include: base.yaml
+
+properties:
+  enable-gpios:
+    type: phandle-array
+    required: true
+    description: Active-low output enable shared by all shift registers.
+  data-gpios:
+    type: phandle-array
+    required: true
+    description: Active-high serial input to the first register.
+  clock-gpios:
+    type: phandle-array
+    required: true
+    description: Active-high shared shift and latch clock.
+  adc-route-gpios:
+    type: phandle-array
+    description: Optional GPIO asserted to route the external analog input.
+  io-channels:
+    type: phandle-array
+    required: true
+    description: Bus A and bus B ADC channels, in that order, 12 bit single-ended.
+  slot-mask:
+    type: int
+    required: true
+    description: Bit n selects slot n, starting with Q0 of the first register.
+  second-mask:
+    type: int
+    required: true
+    description: Subset of slot-mask with a second sensor connected to bus B.
+  chain-bits:
+    type: int
+    default: 24
+    description: Total number of shift register outputs including unused slots.
+  settle-us:
+    type: int
+    default: 10
+    description: Delay from output enable to sampling. Verify on the actual PCB.
+  release-us:
+    type: int
+    default: 3
+    description: Delay for sensor outputs to become high impedance after disable.

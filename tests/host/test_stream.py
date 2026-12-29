@@ -1,0 +1,172 @@
+"""Exercise the actual delayed report and relay callbacks with virtual time."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+HARNESS = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <cormoran/hall/core.h>
+
+#define IS_ENABLED(flag) flag
+#define CONFIG_ZMK_SPLIT_RELAY_EVENT 1
+#define CONFIG_ZMK_LOG_LEVEL_DBG 1
+#define CONFIG_ZMK_HALL_STUDIO_RPC CONFIG_ZMK_SPLIT_ROLE_CENTRAL
+#define LOG_MODULE_DECLARE(...)
+#define LOG_DBG(...)
+#define SYS_INIT(...)
+#define ZMK_LISTENER(...)
+#define ZMK_SUBSCRIPTION(...)
+#define ZMK_EVENT_DECLARE(...)
+#define ZMK_EVENT_IMPL(...)
+#define ZMK_RELAY_EVENT_HANDLE(...)
+#define ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(...)
+#define ZMK_RELAY_EVENT_PERIPHERAL_TO_CENTRAL(...)
+#define ZMK_RELAY_EVENT_SOURCE_SELF 255
+#define ZMK_EV_EVENT_BUBBLE 0
+#define ZMK_EV_EVENT_HANDLED 1
+#define ZMK_STUDIO_CORE_LOCK_STATE_LOCKED 0
+#define K_NO_WAIT 0
+#define K_SECONDS(x) ((x) * 1000)
+#define K_MSEC(x) (x)
+#define CLAMP(x, l, h) ((x) < (l) ? (l) : (x) > (h) ? (h) : (x))
+#define K_WORK_DELAYABLE_DEFINE(name, callback) int name
+#define k_work_schedule(task, delay) (*(task) = (delay))
+#define k_work_reschedule k_work_schedule
+struct k_work {};
+struct k_spinlock {};
+typedef int k_spinlock_key_t;
+#define k_spin_lock(lock) 0
+#define k_spin_unlock(lock, key) ((void)(key))
+static int64_t now;
+static int64_t k_uptime_get(void) { return now; }
+typedef void zmk_event_t;
+struct lock_event { int state; };
+#define as_zmk_studio_core_lock_state_changed(e) ((const struct lock_event *)(e))
+#define as_hall_config(e) ((const struct hall_config *)(e))
+#define as_hall_levels(e) ((const struct hall_levels *)(e))
+
+static int sent;
+static uint8_t first, values[HALL_KEYS];
+static struct hall_pair bank[HALL_KEYS];
+struct hall_pair hall_get(uint8_t key) { return bank[key - 41]; }
+void hall_import(const struct hall_pair *pairs) {
+    for (int i = 0; i < HALL_KEYS; ++i) bank[i] = pairs[i];
+}
+void hall_notify(uint8_t start, const uint8_t *levels, uint8_t count) {
+    first = start;
+    for (int i = 0; i < count; ++i) values[i] = levels[i];
+    sent++;
+}
+#define raise_hall_levels(frame) hall_notify(41, frame.values, frame.count)
+#define raise_hall_config(config) do { \
+    assert(config.remaining_ms == 9950); \
+    assert(config.floor == 30); \
+    assert(config.pairs[39].deep == 97); \
+} while (0)
+#include "src/stream.c"
+
+int main(void) {
+    hall_publish((uint8_t[]){29,30,100}, 3);
+    report(NULL);
+    assert(!sent);
+#if HALL_CENTRAL
+    bank[39].deep = 97;
+    hall_stream(true, 30);
+    assert(sync_work == K_NO_WAIT);
+    now = 50;
+    sync_config(NULL);
+#else
+    struct hall_config config = {.floor = 30, .remaining_ms = 10000};
+    config.pairs[0] = (struct hall_pair){31,82};
+    receive_config(&config);
+    assert(hall_get(41).deep == 82);
+#endif
+    assert(!sent);
+    report(NULL);
+    assert(sent == 1 && report_work == 50);
+    assert(values[0] == 255 && values[1] == 30 && values[2] == 100);
+    report(NULL);
+    assert(sent == 2);
+    hall_publish((uint8_t[]){29,0,0}, 3);
+    report(NULL);
+    assert(sent == 3 && values[1] == 255 && values[2] == 255);
+    report(NULL);
+    assert(sent == 3);
+#if HALL_CENTRAL
+    struct hall_levels frame = {.floor = 30, .count = 1, .values = {35}};
+    receive_levels(&frame);
+    report(NULL);
+    assert(sent == 4 && first == 41 && values[0] == 35);
+    now += 201;
+    report(NULL);
+    assert(sent == 5 && values[0] == 255);
+    on_lock(&(struct lock_event){0});
+    hall_publish((uint8_t[]){80}, 1);
+    report(NULL);
+    assert(sent == 5);
+#endif
+    hall_publish((uint8_t[]){0}, 1);
+    hall_stream(true, 0);
+    sent = 0;
+    now += 9999;
+    report(NULL);
+    assert(sent == 1 && values[0] == 0);
+    now++;
+    report(NULL);
+    assert(sent == 1);
+    hall_stream(true, 100);
+    hall_publish((uint8_t[]){HALL_FAULT,99,100}, 3);
+    report(NULL);
+    assert(sent == 2 && values[0] == HALL_FAULT && values[1] == 255 && values[2] == 100);
+    hall_stream(false, 0);
+    report(NULL);
+    assert(sent == 2);
+}
+"""
+
+
+class StreamTest(unittest.TestCase):
+    def test_roles(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for fake in (
+                "zephyr/kernel.h",
+                "zephyr/logging/log.h",
+                "zmk/event_manager.h",
+                "zmk/split/central.h",
+                "zmk/split/peripheral.h",
+                "zmk/studio/core.h",
+            ):
+                header = root / fake
+                header.parent.mkdir(parents=True, exist_ok=True)
+                header.touch()
+            source = root / "test.c"
+            source.write_text(HARNESS)
+            for central in (0, 1):
+                with self.subTest(central=central):
+                    exe = root / "test"
+                    subprocess.run(
+                        [
+                            "cc",
+                            "-std=c11",
+                            "-Werror",
+                            f"-DCONFIG_ZMK_SPLIT_ROLE_CENTRAL={central}",
+                            f"-I{root}",
+                            f"-I{ROOT}",
+                            f"-I{ROOT / 'include'}",
+                            source,
+                            "-o",
+                            exe,
+                        ],
+                        check=True,
+                    )
+                    subprocess.run([exe], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

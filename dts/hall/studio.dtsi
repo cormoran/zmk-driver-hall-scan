@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT
+// Studio grid in scan order. Top two banks are shallow, lower banks are deep.
+#include <physical_layouts.dtsi>
+#define HALL_BOX(x,y) &key_physical_attrs 100 100 ((x)*100) ((y)*100) 0 0 0
+#define HALL_ROW(x,y) HALL_BOX(x,y) HALL_BOX(x+1,y) HALL_BOX(x+2,y) HALL_BOX(x+3,y) HALL_BOX(x+4,y) HALL_BOX(x+5,y) HALL_BOX(x+6,y) HALL_BOX(x+7,y) HALL_BOX(x+8,y) HALL_BOX(x+9,y)
+#define HALL_BANK(x,y) HALL_ROW(x,y) HALL_ROW(x,y+1) HALL_ROW(x,y+2)
+#define HALL_LEFT(y) HALL_BANK(0,y) HALL_BOX(0,y+3) HALL_BOX(1,y+3) HALL_BOX(2,y+3) HALL_L_LAST(y+3)
+#define HALL_RIGHT(y) HALL_BANK(11,y) HALL_BOX(11,y+3) HALL_BOX(12,y+3) HALL_BOX(13,y+3) HALL_BOX(14,y+3) HALL_BOX(15,y+3) HALL_BOX(16,y+3) HALL_BOX(17,y+3) HALL_BOX(18,y+3) HALL_BOX(19,y+3) HALL_R_LAST(y+3)
+
+/ {
+    chosen { zmk,physical-layout = &hall_layout; };
+    hall_layout: hall-layout {
+        compatible = "zmk,physical-layout";
+        display-name = "Hall scan order";
+        transform = <&hall_transform>;
+        keys = <HALL_LEFT(0) HALL_RIGHT(0) HALL_RIGHT(5) HALL_LEFT(5)>;
+    };
+};
+#undef HALL_BOX
+#undef HALL_ROW
+#undef HALL_BANK
+#undef HALL_LEFT
+#undef HALL_RIGHT
+#undef HALL_L_LAST
+#undef HALL_R_LAST

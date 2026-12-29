@@ -1,99 +1,80 @@
+// SPDX-License-Identifier: MIT
+#include <string.h>
 #include <pb_decode.h>
 #include <pb_encode.h>
-#include <zephyr/sys/util.h>
+#include <zephyr/kernel.h>
 #include <zmk/studio/custom.h>
+#include <zmk/studio/core.h>
 #include <cormoran/hall/hall.pb.h>
+#include <cormoran/hall/core.h>
 
-#if IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS)
-#include <cormoran/zmk/custom_settings.h>
-#endif
+BUILD_ASSERT(CONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE >= 128);
+BUILD_ASSERT(CONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE >= 128);
+BUILD_ASSERT(CONFIG_ZMK_STUDIO_RPC_CUSTOM_SUBSYSTEM_REQUEST_PAYLOAD_MAX_BYTES >=
+             cormoran_hall_Request_size);
 
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
-#include <cormoran/hall/template_relay.h>
-#endif
-
-#include <zephyr/logging/log.h>
-LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
-
-static struct zmk_rpc_custom_subsystem_meta hall_subsystem_meta = {
-    ZMK_RPC_CUSTOM_SUBSYSTEM_UI_URLS("https://cormoran.github.io/zmk-driver-hall-scan/"),
-    // Unsecured is suggested by default to avoid unlocking in un-reliable
-    // environments.
-    // The web template already implements the unlock prompt/retry flow (see
-    // web/src/App.tsx), so switching this to ZMK_STUDIO_RPC_HANDLER_SECURED
-    // requires no web changes.
-    .security = ZMK_STUDIO_RPC_HANDLER_UNSECURED,
+static struct zmk_rpc_custom_subsystem_meta meta = {
+    .security = ZMK_STUDIO_RPC_HANDLER_SECURED,
 };
 
-ZMK_RPC_CUSTOM_SUBSYSTEM(cormoran__hall, &hall_subsystem_meta, hall_rpc_handle_request);
-
+ZMK_RPC_CUSTOM_SUBSYSTEM(cormoran__hall, &meta, handle);
 ZMK_RPC_CUSTOM_SUBSYSTEM_RESPONSE_BUFFER(cormoran__hall, cormoran_hall_Response);
 
-#if IS_ENABLED(CONFIG_ZMK_CUSTOM_SETTINGS)
-ZMK_CUSTOM_SETTING_DEFINE(hall_sample_bool, "cormoran__hall", "sample_bool",
-                          ZMK_CUSTOM_SETTING_VALUE_TYPE_BOOL, ZMK_CUSTOM_SETTING_VALUE_BOOL(true),
-                          ZMK_CUSTOM_SETTING_CONFIDENTIALITY_RPC_PUBLIC,
-                          ZMK_CUSTOM_SETTING_PERMISSION_UNSECURE,
-                          ZMK_CUSTOM_SETTING_PERMISSION_UNSECURE, ZMK_CUSTOM_SETTING_NO_CONSTRAINT);
-#endif
-
-static int handle_sample_request(const cormoran_hall_SampleRequest *req,
-                                 cormoran_hall_Response *resp);
-
-static bool hall_rpc_handle_request(const zmk_custom_CallRequest *raw_request,
-                                        pb_callback_t *encode_response) {
-    cormoran_hall_Response *resp =
-        ZMK_RPC_CUSTOM_SUBSYSTEM_RESPONSE_BUFFER_ALLOCATE(cormoran__hall, encode_response);
-
+static bool handle(const zmk_custom_CallRequest *raw, pb_callback_t *encode) {
+    cormoran_hall_Response *reply =
+        ZMK_RPC_CUSTOM_SUBSYSTEM_RESPONSE_BUFFER_ALLOCATE(cormoran__hall, encode);
+    if (!reply) {
+        return false;
+    }
     cormoran_hall_Request req = cormoran_hall_Request_init_zero;
-
-    pb_istream_t req_stream =
-        pb_istream_from_buffer(raw_request->payload.bytes, raw_request->payload.size);
-    if (!pb_decode(&req_stream, cormoran_hall_Request_fields, &req)) {
-        LOG_WRN("Failed to decode hall request: %s", PB_GET_ERROR(&req_stream));
-        cormoran_hall_ErrorResponse err = cormoran_hall_ErrorResponse_init_zero;
-        snprintf(err.message, sizeof(err.message), "Failed to decode request");
-        resp->which_response_type = cormoran_hall_Response_error_tag;
-        resp->response_type.error = err;
+    pb_istream_t input = pb_istream_from_buffer(raw->payload.bytes, raw->payload.size);
+    if (!pb_decode(&input, cormoran_hall_Request_fields, &req) || req.key > 2 * HALL_KEYS) {
+        reply->error = -EINVAL;
         return true;
     }
-
-    int rc = 0;
-    switch (req.which_request_type) {
-    case cormoran_hall_Request_sample_tag:
-        rc = handle_sample_request(&req.request_type.sample, resp);
+    switch (req.op) {
+    case cormoran_hall_Operation_GET:
+        break;
+    case cormoran_hall_Operation_SET:
+    case cormoran_hall_Operation_CLEAR:
+        reply->error =
+            hall_set(req.key, req.shallow, req.deep, req.op == cormoran_hall_Operation_CLEAR);
+        break;
+    case cormoran_hall_Operation_STREAM:
+        if (req.floor > 100) {
+            reply->error = -EINVAL;
+        } else {
+            hall_stream(req.enabled, req.floor);
+        }
         break;
     default:
-        LOG_WRN("Unsupported hall request type: %d", req.which_request_type);
-        rc = -1;
+        reply->error = -EINVAL;
     }
-
-    if (rc != 0) {
-        cormoran_hall_ErrorResponse err = cormoran_hall_ErrorResponse_init_zero;
-        snprintf(err.message, sizeof(err.message), "Failed to process request");
-        resp->which_response_type = cormoran_hall_Response_error_tag;
-        resp->response_type.error = err;
-    }
+    struct hall_pair pair = hall_get(req.key);
+    reply->shallow = pair.shallow;
+    reply->deep = pair.deep;
+    reply->overridden = hall_overridden(req.key);
+    reply->persistent = IS_ENABLED(CONFIG_SETTINGS) && !IS_ENABLED(CONFIG_SETTINGS_NONE);
     return true;
 }
 
-static int handle_sample_request(const cormoran_hall_SampleRequest *req,
-                                 cormoran_hall_Response *resp) {
-    LOG_DBG("Received sample request with value: %d", req->value);
+static bool encode_snapshot(pb_ostream_t *stream, const pb_field_t *field, void *const *arg) {
+    return zmk_rpc_custom_subsystem_encode_response_payload(stream, field,
+                                                            cormoran_hall_Snapshot_fields, *arg);
+}
 
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
-    // Split-relay sample: forward the received value to the split
-    // peripheral(s) over ZMK's split event-relay as a plain packed C struct
-    // (see src/split/template_relay.c). A no-op unless this build is a split
-    // central with a connected peripheral.
-    template_relay_send_sample(req->value);
-#endif
-
-    cormoran_hall_SampleResponse result = cormoran_hall_SampleResponse_init_zero;
-
-    snprintf(result.value, sizeof(result.value), "Hello from firmware! Received: %d", req->value);
-
-    resp->which_response_type = cormoran_hall_Response_sample_tag;
-    resp->response_type.sample = result;
-    return 0;
+void hall_notify(uint8_t first_key, const uint8_t *levels, uint8_t count) {
+    if (count > HALL_KEYS ||
+        zmk_studio_core_get_lock_state() != ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED) {
+        return;
+    }
+    cormoran_hall_Snapshot snapshot = {.first_key = first_key};
+    snapshot.levels.size = count;
+    memcpy(snapshot.levels.bytes, levels, count);
+    struct zmk_rpc_custom_subsystem *first;
+    STRUCT_SECTION_GET(zmk_rpc_custom_subsystem, 0, &first);
+    raise_zmk_studio_custom_notification((struct zmk_studio_custom_notification){
+        .subsystem_index = &zmk_rpc_custom_subsystem_cormoran__hall - first,
+        .encode_payload = {.funcs.encode = encode_snapshot, .arg = &snapshot},
+    });
 }

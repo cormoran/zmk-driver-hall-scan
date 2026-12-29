@@ -6,7 +6,7 @@ include:
   - artifact: hall_board_with_rpc
     board: xiao_ble//zmk
     shield: tester_xiao
-    cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y
+    cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y -DCONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE=128 -DCONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128
     snippet: studio-rpc-usb-uart
 
   - artifact: hall_board_without_rpc
@@ -22,13 +22,13 @@ include:
   - artifact: web_e2e
     board: xiao_ble//zmk
     shield: tester_xiao
-    cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_STUDIO_LOCKING=n -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y
+    cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_STUDIO_LOCKING=n -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y -DCONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE=128 -DCONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128
     snippet: studio-rpc-usb-uart
 
   - artifact: custom_settings_board
     board: xiao_ble//zmk
     shield: tester_xiao
-    cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y -DCONFIG_ZMK_CUSTOM_SETTINGS=y -DCONFIG_ZMK_CUSTOM_SETTINGS_STUDIO_RPC=y
+    cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y -DCONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE=128 -DCONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128 -DCONFIG_ZMK_CUSTOM_SETTINGS=y -DCONFIG_ZMK_CUSTOM_SETTINGS_STUDIO_RPC=y
     snippet: studio-rpc-usb-uart
 
   # Hardware-free Renode testing (see README.md) -- the `wired-split` mode of
@@ -39,20 +39,26 @@ include:
   # boards/shields/ here) of zmk-west-commands' test shields of the same name.
   # Emulation-only images (USB/split pinctrl), not flashable as-is.
   #
-  # The module's split-relay sample is NOT built here: relay-over-wired needs a
-  # newer zmk than the pin (fffa339 relays only over BLE, so a BLE-off wired
-  # half fails to link). That path is covered by the BabbleSim BLE test. To
-  # re-enable once the pin advances: add CONFIG_ZMK_SPLIT_RELAY_EVENT to both
-  # halves and restore the relay assertion in renode_test.py.
   - artifact: usb_wired_central
     board: xiao_ble//zmk
     shield: renode_usb_wired_split
-    cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y
+    cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_STUDIO_LOCKING=n -DCONFIG_ZMK_SPLIT_RELAY_EVENT=y -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y -DCONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE=128 -DCONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128
     snippets:
       - studio-rpc-usb-uart
 
-  # Plain wired peripheral (no module / no Studio): pairs over the wired link
-  # and forwards key events to the central.
   - artifact: usb_wired_peripheral
     board: xiao_ble//zmk
     shield: renode_wired_split
+    cmake-args: -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_HALL_TEST_LEVELS=y -DCONFIG_ZMK_SPLIT_RELAY_EVENT=y
+
+  - artifact: hall_ble_left
+    board: xiao_ble//zmk
+    shield: tester_xiao
+    snippets: [hall-ble-left-jis, studio-rpc-usb-uart]
+    cmake-args: -DCONFIG_ZMK_HALL=y -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_HALL_STUDIO_RPC=y -DCONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE=128 -DCONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128
+
+  - artifact: hall_rp_right
+    board: xiao_rp2040//zmk
+    shield: tester_xiao
+    snippet: hall-rp-right-us
+    cmake-args: -DCONFIG_ZMK_HALL=y

@@ -1,0 +1,24 @@
+description: Two-stage magnetic key scanner
+compatible: "cormoran,hall-kscan"
+include: kscan.yaml
+properties:
+  sensor:
+    type: phandle
+    required: true
+    description: Device implementing hall_backend_api
+  released:
+    type: array
+    required: true
+    description: Released 12-bit codes in local column order
+  bottom:
+    type: array
+    required: true
+    description: Fully depressed 12-bit codes in local column order
+  min-span:
+    type: int
+    default: 64
+    description: Reject calibration spans smaller than this many ADC counts
+  poll-ms:
+    type: int
+    default: 2
+    description: Delay between complete frames in milliseconds

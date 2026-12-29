@@ -73,6 +73,10 @@ class WestCommandsTests(unittest.TestCase):
         )
         self.assertNotIn("FAILED: ", result.stdout, result.stdout + result.stderr)
 
+    def test_host(self):
+        for case in ("hardware/test_chain.py", "host/test_stream.py"):
+            subprocess.run(["python3", THIS_DIR / "tests" / case], check=True)
+
     def test_zmk_build(self):
         self._test_zmk_build(
             {
@@ -127,12 +131,26 @@ class WestCommandsTests(unittest.TestCase):
                     ],
                     device=[],
                 ),
+                "hall_ble_left": ConfigAndDeviceTree(
+                    config=["CONFIG_ZMK_HALL_STUDIO_RPC=y", "CONFIG_ADC=y"],
+                    device=[
+                        "DT_COMPAT_HAS_OKAY_cormoran_sleep_chain",
+                        "DT_COMPAT_HAS_OKAY_cormoran_hall_kscan",
+                    ],
+                ),
+                "hall_rp_right": ConfigAndDeviceTree(
+                    config=["CONFIG_ZMK_HALL=y", "CONFIG_ADC=y"],
+                    device=[
+                        "DT_COMPAT_HAS_OKAY_cormoran_sleep_chain",
+                        "DT_COMPAT_HAS_OKAY_cormoran_hall_kscan",
+                    ],
+                ),
                 # Hardware-free Renode testing pair (see README.md's
                 # "Hardware-free Renode testing" section): a wired split whose
                 # central answers Studio RPC over the emulated USB CDC. The
                 # central is the real studio-rpc-usb-uart image (USB on, BLE
                 # off) with the module + its custom Studio RPC and role central;
-                # the peripheral is a plain wired half (no Studio / no module).
+                # the peripheral is a wired half with synthetic Hall levels.
                 "usb_wired_central": ConfigAndDeviceTree(
                     config=[
                         "CONFIG_ZMK_STUDIO=y",
@@ -150,7 +168,7 @@ class WestCommandsTests(unittest.TestCase):
                         "CONFIG_ZMK_SPLIT=y",
                         "# CONFIG_ZMK_SPLIT_ROLE_CENTRAL is not set",
                         "# CONFIG_ZMK_STUDIO is not set",
-                        "# CONFIG_ZMK_HALL is not set",
+                        "CONFIG_ZMK_HALL_TEST_LEVELS=y",
                         "# CONFIG_ZMK_BLE is not set",
                     ],
                     device=[],
@@ -162,10 +180,24 @@ class WestCommandsTests(unittest.TestCase):
         self, artifacts_and_expected_build_params: dict[str, ConfigAndDeviceTree]
     ):
 
-        for artifact in artifacts_and_expected_build_params.keys():
-            shutil.rmtree(self.BUILD_DIR / artifact, ignore_errors=True)
-
-        result = run_west(["zmk-build", "tests/zmk-config", "-m", ".", "-d", str(self.BUILD_DIR), "-q", "-P", "3"])
+        result = run_west(
+            [
+                "zmk-build",
+                "tests/zmk-config",
+                "-m",
+                ".",
+                "-d",
+                str(self.BUILD_DIR),
+                "-q",
+                "-p",
+                "auto",
+                "-P",
+                "2",
+                "--extra-module-auto-discovery",
+                "zmk-config",
+                "current",
+            ]
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
         for artifact, entries in artifacts_and_expected_build_params.items():

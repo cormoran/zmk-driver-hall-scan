@@ -1,20 +1,31 @@
 syntax = "proto3";
-
 package cormoran.hall;
 
-message SampleRequest { int32 value = 1; }
-
-message SampleResponse { string value = 1; }
-
-message Request {
-    oneof request_type { SampleRequest sample = 1; }
+enum Operation {
+    GET = 0;
+    SET = 1;
+    CLEAR = 2;
+    STREAM = 3;
 }
 
-message ErrorResponse { string message = 1; }
+message Request {
+    Operation op = 1;
+    uint32 key = 2;
+    uint32 shallow = 3;
+    uint32 deep = 4;
+    bool enabled = 5;
+    uint32 floor = 6;
+}
 
 message Response {
-    oneof response_type {
-        ErrorResponse error = 1;
-        SampleResponse sample = 2;
-    }
+    int32 error = 1;
+    uint32 shallow = 2;
+    uint32 deep = 3;
+    bool overridden = 4;
+    bool persistent = 5;
+}
+
+message Snapshot {
+    uint32 first_key = 1;
+    bytes levels = 2;
 }

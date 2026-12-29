@@ -1,1 +1,12 @@
 #include "../test.dtsi"
+
+/ {
+    fake_hall: test-sensor { compatible = "cormoran,hall-test"; };
+    test_hall: test-scanner {
+        compatible = "cormoran,hall-kscan";
+        sensor = <&fake_hall>;
+        released = <1000 3000>;
+        bottom = <2000 2000>;
+        poll-ms = <1>;
+    };
+};

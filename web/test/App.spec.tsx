@@ -33,7 +33,7 @@ function setTransportSupport({
 }) {
   if (serial) {
     Object.defineProperty(navigator, "serial", {
-      value: {},
+      value: { getPorts: jest.fn().mockResolvedValue([]) },
       configurable: true,
     });
   } else {
@@ -54,84 +54,36 @@ describe("App Component", () => {
     setTransportSupport({ serial: false, bluetooth: false });
   });
 
-  describe("Basic Rendering", () => {
-    it("should render the application header", () => {
-      render(<App />);
-
-      // Scoped to the heading role: the footer's "AI ready ZMK module
-      // template" credit line also matches a plain /zmk-driver-hall-scan/i
-      // text query.
-      expect(
-        screen.getByRole("heading", { name: /zmk-driver-hall-scan/i })
-      ).toBeInTheDocument();
-      expect(screen.getByText(/Custom Studio RPC Demo/i)).toBeInTheDocument();
-    });
-
-    it("should render footer with repo link", () => {
-      render(<App />);
-
-      expect(
-        screen.getByRole("heading", { name: /zmk-driver-hall-scan/i })
-      ).toBeInTheDocument();
-      // In the pristine template, GITHUB_REPO and TEMPLATE_CREDIT_REPO happen
-      // to share the same placeholder value -- scripts/init_module.py only
-      // rewrites the former (the latter is permanently exempted), so after
-      // initialization only one of these links still reads this text.
-      const links = screen.getAllByRole("link", {
-        name: "cormoran/zmk-driver-hall-scan",
-      });
-      expect(links.length).toBe(1);
-      for (const link of links) {
-        expect(link).toHaveAttribute(
-          "href",
-          "https://github.com/cormoran/zmk-driver-hall-scan"
-        );
-      }
-    });
-
-    it("should render a permanent template credit that survives initialization", () => {
-      render(<App />);
-
-      expect(screen.getByText(/Built from/i)).toBeInTheDocument();
-      expect(
-        screen.getByText(/AI ready ZMK module template/i)
-      ).toBeInTheDocument();
-      const creditLink = screen.getByRole("link", { name: "@cormoran" });
-      expect(creditLink).toHaveAttribute("href", "https://github.com/cormoran");
-    });
-  });
-
   describe("Transport feature detection", () => {
     it("shows both connect buttons when both transports are supported", () => {
       setTransportSupport({ serial: true, bluetooth: true });
       render(<App />);
 
-      expect(screen.getByText(/Connect USB/i)).toBeInTheDocument();
-      expect(screen.getByText(/Connect Bluetooth/i)).toBeInTheDocument();
+      expect(screen.getByText(/USB で接続/i)).toBeInTheDocument();
+      expect(screen.getByText(/Bluetooth で接続/i)).toBeInTheDocument();
     });
 
     it("shows only USB button when only Web Serial is supported", () => {
       setTransportSupport({ serial: true, bluetooth: false });
       render(<App />);
 
-      expect(screen.getByText(/Connect USB/i)).toBeInTheDocument();
-      expect(screen.queryByText(/Connect Bluetooth/i)).not.toBeInTheDocument();
-      expect(screen.queryByText(/Not showing up/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/USB で接続/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Bluetooth で接続/i)).not.toBeInTheDocument();
     });
 
     it("shows only Bluetooth button when only Web Bluetooth is supported", () => {
       setTransportSupport({ serial: false, bluetooth: true });
       render(<App />);
 
-      expect(screen.queryByText(/Connect USB/i)).not.toBeInTheDocument();
-      expect(screen.getByText(/Connect Bluetooth/i)).toBeInTheDocument();
+      expect(screen.queryByText(/USB で接続/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/Bluetooth で接続/i)).toBeInTheDocument();
     });
 
     it("shows a hint that unlocking may be needed for the keyboard to appear over Bluetooth", () => {
       setTransportSupport({ serial: false, bluetooth: true });
       render(<App />);
 
-      expect(screen.getByText(/Not showing up/i)).toBeInTheDocument();
+      expect(screen.getByText(/機器が見つからない場合/i)).toBeInTheDocument();
       expect(screen.getByText(/studio_unlock/i)).toBeInTheDocument();
     });
 
@@ -139,9 +91,9 @@ describe("App Component", () => {
       setTransportSupport({ serial: false, bluetooth: false });
       render(<App />);
 
-      expect(screen.queryByText(/Connect USB/i)).not.toBeInTheDocument();
-      expect(screen.queryByText(/Connect Bluetooth/i)).not.toBeInTheDocument();
-      expect(screen.getByText(/Chromium-based browser/i)).toBeInTheDocument();
+      expect(screen.queryByText(/USB で接続/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Bluetooth で接続/i)).not.toBeInTheDocument();
+      expect(screen.getByText(/Chrome、Edge/i)).toBeInTheDocument();
     });
   });
 
@@ -154,6 +106,7 @@ describe("App Component", () => {
 
     it("should connect to device via USB when connect button is clicked", async () => {
       setTransportSupport({ serial: true, bluetooth: true });
+      mocks.call_rpc.mockResolvedValue({ core: { getLockState: 0 } });
       mocks.mockSuccessfulConnection({
         deviceName: "Test Keyboard",
         subsystems: ["cormoran__hall"],
@@ -165,20 +118,20 @@ describe("App Component", () => {
       render(<App />);
 
       const user = userEvent.setup();
-      await user.click(screen.getByText(/Connect USB/i));
+      await user.click(screen.getByText(/USB で接続/i));
 
       await waitFor(() => {
-        expect(
-          screen.getByText(/Connected to: Test Keyboard/i)
-        ).toBeInTheDocument();
+        expect(screen.getByText(/Test Keyboard/i)).toBeInTheDocument();
       });
 
-      expect(screen.getByText(/Disconnect/i)).toBeInTheDocument();
-      expect(screen.getByText(/RPC Test/i)).toBeInTheDocument();
+      expect(screen.getByText(/切断/i)).toBeInTheDocument();
+      expect(navigator.serial.getPorts).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/磁気スイッチ設定/i)).toBeInTheDocument();
     });
 
     it("should connect to device via Bluetooth when connect button is clicked", async () => {
       setTransportSupport({ serial: true, bluetooth: true });
+      mocks.call_rpc.mockResolvedValue({ core: { getLockState: 0 } });
       mocks.mockSuccessfulConnection({
         deviceName: "Test Keyboard BLE",
         subsystems: ["cormoran__hall"],
@@ -191,12 +144,10 @@ describe("App Component", () => {
       render(<App />);
 
       const user = userEvent.setup();
-      await user.click(screen.getByText(/Connect Bluetooth/i));
+      await user.click(screen.getByText(/Bluetooth で接続/i));
 
       await waitFor(() => {
-        expect(
-          screen.getByText(/Connected to: Test Keyboard BLE/i)
-        ).toBeInTheDocument();
+        expect(screen.getByText(/Test Keyboard BLE/i)).toBeInTheDocument();
       });
     });
   });
@@ -210,7 +161,7 @@ describe("App Component", () => {
       render(<App />);
 
       await waitFor(() => {
-        expect(screen.getByText(/Chromium-based browser/i)).toBeInTheDocument();
+        expect(screen.getByText(/Chrome、Edge/i)).toBeInTheDocument();
       });
     });
   });
