@@ -1,0 +1,176 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import {
+  createConnectedMockZMKApp,
+  ZMKAppProvider,
+} from "@cormoran/zmk-studio-react-hook/testing";
+import { call_rpc } from "@zmkfirmware/zmk-studio-ts-client";
+import { LockState } from "@zmkfirmware/zmk-studio-ts-client/core";
+import { Panel } from "../src/App";
+import {
+  Operation,
+  Request,
+  Response,
+  Snapshot,
+} from "../src/proto/cormoran/hall/hall";
+
+jest.mock("@zmkfirmware/zmk-studio-ts-client", () => ({
+  create_rpc_connection: jest.fn(),
+  call_rpc: jest.fn(),
+  MetaError: class extends Error {},
+}));
+
+function setup(locked = false) {
+  const app = createConnectedMockZMKApp({ subsystems: ["cormoran__hall"] });
+  // Deliberately return a fresh object on every render.
+  const find = app.findSubsystem;
+  app.findSubsystem = (id) => ({ ...find(id)! });
+  const requests: Request[] = [];
+  (call_rpc as jest.Mock).mockImplementation(async (_, req) => {
+    if (req.core)
+      return {
+        core: {
+          getLockState: locked
+            ? LockState.ZMK_STUDIO_CORE_LOCK_STATE_LOCKED
+            : LockState.ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED,
+        },
+      };
+    const request = Request.decode(req.custom.call.payload);
+    requests.push(request);
+    const { op, shallow, deep, key } = request;
+    return {
+      custom: {
+        call: {
+          payload: Response.encode(
+            Response.create({
+              shallow: shallow || 25,
+              deep: deep || 75,
+              overridden: op === Operation.SET && key > 0,
+              persistent: true,
+            })
+          ).finish(),
+        },
+      },
+    };
+  });
+  render(
+    <ZMKAppProvider value={app}>
+      <Panel />
+    </ZMKAppProvider>
+  );
+  const callback = (type: string) =>
+    (app.onNotification as jest.Mock).mock.calls.find(
+      ([s]) => s.type === type
+    )![0].callback;
+  return { requests, callback };
+}
+
+it("waits for unlock and loads once despite re-renders", async () => {
+  const { requests, callback } = setup(true);
+  await screen.findByText(/Studio のロックを解除/);
+  expect(requests).toHaveLength(0);
+  act(() =>
+    callback("core")({
+      lockStateChanged: LockState.ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED,
+    })
+  );
+  await screen.findByText("25%");
+  fireEvent.change(screen.getByLabelText("浅押し"), {
+    target: { value: "24" },
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ op: Operation.GET, key: 0 });
+});
+
+it("edits global and individual pairs then removes the override", async () => {
+  const { requests } = setup();
+  fireEvent.change(await screen.findByLabelText("浅押し"), {
+    target: { value: "3" },
+  });
+  fireEvent.change(screen.getByLabelText("深押し"), {
+    target: { value: "100" },
+  });
+  fireEvent.click(screen.getByText("全体に適用"));
+  await screen.findByText("設定を反映しました");
+  expect(requests.at(-1)).toMatchObject({
+    op: Operation.SET,
+    key: 0,
+    shallow: 3,
+    deep: 100,
+  });
+  fireEvent.change(screen.getByLabelText("設定対象"), {
+    target: { value: "41" },
+  });
+  fireEvent.click(await screen.findByText("個別に適用"));
+  await screen.findByText("個別設定を使用中");
+  expect(requests.at(-1)).toMatchObject({
+    op: Operation.SET,
+    key: 41,
+    shallow: 25,
+    deep: 75,
+  });
+  fireEvent.click(screen.getByText("共通設定に戻す"));
+  await screen.findByText("共通設定に戻しました");
+  expect(requests.at(-1)).toMatchObject({ op: Operation.CLEAR, key: 41 });
+});
+
+it("merges snapshots, clears released keys, renews only while monitoring", async () => {
+  const { requests, callback } = setup();
+  await screen.findByText("25%");
+  jest.useFakeTimers();
+  try {
+    fireEvent.change(screen.getByLabelText("通知する押し込み量"), {
+      target: { value: "20" },
+    });
+    fireEvent.click(screen.getByText("通知を開始"));
+    await screen.findByText("通知を停止");
+    expect(requests.at(-1)).toMatchObject({
+      op: Operation.STREAM,
+      enabled: true,
+      floor: 20,
+    });
+    const send = (firstKey: number, ...levels: number[]) =>
+      act(() =>
+        callback("custom")({
+          payload: Snapshot.encode({
+            firstKey,
+            levels: Uint8Array.from(levels),
+          }).finish(),
+        })
+      );
+    send(1, 20, 255);
+    send(41, 95, 254);
+    expect(screen.getByText("20%")).toBeVisible();
+    expect(screen.getByText("95%")).toBeVisible();
+    expect(screen.getByText(/校正・配線/)).toBeVisible();
+    send(1, 255, 255);
+    expect(screen.queryByText("20%")).not.toBeInTheDocument();
+    expect(screen.getByText("95%")).toBeVisible();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(4000);
+    });
+    expect(requests.filter((r) => r.enabled)).toHaveLength(2);
+    expect(screen.queryByText("95%")).not.toBeInTheDocument();
+    send(41, 95);
+    fireEvent.click(screen.getByText("通知を停止"));
+    await waitFor(() => expect(screen.getByText("通知を開始")).toBeVisible());
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(11000);
+    });
+    expect(requests.at(-1)).toMatchObject({
+      op: Operation.STREAM,
+      enabled: false,
+    });
+    expect(screen.queryByText("95%")).not.toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});

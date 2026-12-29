@@ -16,3 +16,7 @@ if (typeof globalThis.TextDecoder === "undefined") {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   globalThis.TextDecoder = TextDecoder as any;
 }
+
+// The Studio transport tracks activity with Web Streams.
+import { ReadableStream, TransformStream } from "node:stream/web";
+Object.assign(globalThis, { ReadableStream, TransformStream });

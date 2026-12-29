@@ -1,2 +1,2 @@
-s/^d_02: @[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}  .{19}/host /p
-/template_relay_on_sample/s/^d_03: @[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}  .{19}/peripheral /p
+/^d_02: .*ALL RESPONSES RECEIVED/s/.*ALL RESPONSES RECEIVED.*/Studio RPC completed/p
+/^d_03: .*receive_config: Hall key 41 thresholds/s/.*receive_config: //p

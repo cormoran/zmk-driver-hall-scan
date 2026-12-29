@@ -11,264 +11,438 @@ import {
   useCustomSubsystem,
   connectSerial,
 } from "@cormoran/zmk-studio-react-hook";
-import { Request, Response } from "./proto/your-name/template/template";
+import {
+  Operation,
+  Request,
+  Response,
+  Snapshot,
+} from "./proto/cormoran/hall/hall";
 
-export const SUBSYSTEM_IDENTIFIER = "your_name__template";
+const codec = {
+  encode: (request: Partial<Request>) =>
+    Request.encode(Request.create(request)).finish(),
+  decode: (bytes: Uint8Array) => {
+    const result = Response.decode(bytes);
+    if (result.error)
+      throw new Error("設定を反映できませんでした (" + result.error + ")");
+    return result;
+  },
+};
+type Call = (req: Partial<Request>) => Promise<Response | null>;
+function describe(error: unknown) {
+  if (isUnlockRequiredError(error))
+    return "キーボードで Studio のロックを解除して再試行してください。";
+  return error instanceof Error
+    ? error.message
+    : "キーボードとの通信に失敗しました。";
+}
 
-// Template placeholder: `scripts/init_module.py` rewrites this literal to
-// `{owner}/{repo}`. Never write the full
-// `...-with-custom-studio-rpc` repo name in a URL built from this constant --
-// the replacement targets this exact string first, which would otherwise
-// leave the owner unreplaced.
-export const GITHUB_REPO = "cormoran/zmk-module-template";
-
-// Unlike GITHUB_REPO above, this always credits the original template
-// project, regardless of which repo this module was forked into. The
-// trailing comment is scripts/init_module.py's IGNORE_MARKER: it keeps this
-// line from being rewritten (like GITHUB_REPO is) or flagged as a leftover
-// placeholder once initialized.
-export const TEMPLATE_CREDIT_REPO = "cormoran/zmk-module-template"; // zmk-module-template:keep
-
-function App() {
+export default function App() {
   return (
-    <div className="app">
-      <header className="app-header">
-        <h1>🔧 ZMK Module Template</h1>
-        <p>Custom Studio RPC Demo</p>
+    <main>
+      <header>
+        <b>
+          <span aria-hidden="true">⌁</span> HALL SCAN
+        </b>
+        <a
+          href="https://github.com/cormoran/zmk-driver-hall-scan#readme"
+          target="_blank"
+          rel="noreferrer"
+        >
+          使い方 ↗
+        </a>
       </header>
-
+      <h1>磁気スイッチ設定</h1>
       <ZMKConnection
         autoReconnect
         renderDisconnected={({ connect, isLoading, error }) => (
-          <section className="card">
-            <h2>Device Connection</h2>
-            {isLoading && <p>⏳ Connecting...</p>}
-            {error && (
-              <div className="error-message">
-                <p>🚨 {error}</p>
-              </div>
-            )}
-            {!isLoading && (
-              <>
-                <div className="connect-buttons">
-                  {isWebSerialSupported() && (
-                    <button
-                      className="btn btn-primary"
-                      onClick={() => connect(connectSerial)}
-                    >
-                      🔌 Connect USB
-                    </button>
+          <section className="connect">
+            <div>
+              <h2>キーボードを接続</h2>
+              <p>
+                浅押しと深押しの閾値を調整したり、キーの押し込み量をリアルタイムで確認したりできます。
+              </p>
+              {error && <p role="alert">{error}</p>}
+              {isLoading ? (
+                <p>接続中…</p>
+              ) : (
+                <>
+                  <div className="actions">
+                    {isWebSerialSupported() && (
+                      <button onClick={() => connect(connectSerial)}>
+                        USB で接続
+                      </button>
+                    )}
+                    {isWebBluetoothSupported() && (
+                      <button
+                        className="secondary"
+                        onClick={() => connect(gattConnect)}
+                      >
+                        Bluetooth で接続
+                      </button>
+                    )}
+                  </div>
+                  {!isWebSerialSupported() && !isWebBluetoothSupported() ? (
+                    <p role="alert">
+                      HTTPS または localhost で Chrome、Edge
+                      などの対応ブラウザーを使ってください。
+                    </p>
+                  ) : (
+                    <p className="note">
+                      機器が見つからない場合は、キーボードの{" "}
+                      <code>&amp;studio_unlock</code>{" "}
+                      キーでロックを解除してください。
+                    </p>
                   )}
-                  {isWebBluetoothSupported() && (
-                    <button
-                      className="btn btn-primary"
-                      onClick={() => connect(gattConnect)}
-                    >
-                      📶 Connect Bluetooth
-                    </button>
-                  )}
-                  {!isWebSerialSupported() && !isWebBluetoothSupported() && (
-                    <div className="warning-message">
-                      <p>
-                        ⚠️ Web Serial and Web Bluetooth are unavailable here.
-                        Use a Chromium-based browser (Chrome, Edge, ...) over
-                        HTTPS or localhost to connect to your keyboard.
-                      </p>
-                    </div>
-                  )}
-                </div>
-                {isWebBluetoothSupported() && (
-                  <p className="hint-message">
-                    📶 Not showing up? Some firmware only advertises the Studio
-                    Bluetooth service once unlocked — press the unlock key (
-                    <code>&amp;studio_unlock</code> behavior) on your keyboard,
-                    then try connecting again.
-                  </p>
-                )}
-              </>
-            )}
+                </>
+              )}
+            </div>
+            <svg viewBox="0 0 240 230" aria-hidden="true">
+              <g
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinejoin="round"
+                fill="none"
+              >
+                <path d="M38 166l82-34 82 34v12l-82 34-82-34z" fill="#dcebe7" />
+                <path d="M38 166l82 34 82-34m-82 34v12" />
+                <path d="M90 84h60v66l-30 12-30-12z" fill="#fff" />
+                <path d="M90 116l30 12 30-12m-30 12v34" />
+                <path
+                  d="M37 70l15-28 68-25 68 25 15 28v17l-83 33-83-33z"
+                  fill="#b6f0dd"
+                />
+                <path d="M37 70l83 33 83-33m-83 33v17M52 42l68 26 68-26" />
+                <path
+                  d="M12 106h72m72 0h72M12 144h72m72 0h72"
+                  strokeDasharray="4 5"
+                  stroke="#198876"
+                />
+              </g>
+            </svg>
           </section>
         )}
         renderConnected={({ disconnect, deviceName }) => (
           <>
-            <section className="card">
-              <h2>Device Connection</h2>
-              <div className="device-info">
-                <h3>✅ Connected to: {deviceName}</h3>
-              </div>
-              <button className="btn btn-secondary" onClick={disconnect}>
-                Disconnect
+            <div className="device">
+              <strong>{deviceName}</strong>
+              <button className="secondary" onClick={disconnect}>
+                切断
               </button>
-            </section>
-
-            <RPCTestSection />
+            </div>
+            <Panel />
           </>
         )}
       />
+    </main>
+  );
+}
 
-      <footer className="app-footer">
-        <p>
-          <strong>Template Module</strong> - Customize this for your ZMK module
-        </p>
-        <p>
-          <a
-            href={`https://github.com/${GITHUB_REPO}`}
-            target="_blank"
-            rel="noreferrer"
+export function Panel() {
+  const { call, subsystem, ready } = useCustomSubsystem(
+    "cormoran__hall",
+    codec
+  );
+  const { lockState } = useStudioLockState();
+  const [keyId, select] = useState(0);
+  if (!ready || !subsystem)
+    return (
+      <section role="alert">
+        磁気スイッチの設定機能が見つかりません。ファームウェアの設定を確認してください。
+      </section>
+    );
+  if (lockState === "locked")
+    return (
+      <section>
+        キーボードの <code>&amp;studio_unlock</code> キーで Studio
+        のロックを解除してください。
+      </section>
+    );
+  if (lockState === "unknown")
+    return <section>Studio のロック状態を確認中…</section>;
+  return (
+    <div className="grid">
+      <section>
+        <h2>作動点</h2>
+        <label>
+          設定対象
+          <select
+            value={keyId}
+            onChange={(e) => select(Number(e.target.value))}
           >
-            {GITHUB_REPO}
-          </a>
-        </p>
-        <p className="template-credit">
-          Built from{" "}
-          <a
-            href={`https://github.com/${TEMPLATE_CREDIT_REPO}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {TEMPLATE_CREDIT_REPO}
-          </a>{" "}
-          - AI ready ZMK module template by{" "}
-          <a
-            href="https://github.com/cormoran"
-            target="_blank"
-            rel="noreferrer"
-          >
-            @cormoran
-          </a>
-        </p>
-      </footer>
+            <option value={0}>全キー共通</option>
+            {[0, 40].map((offset) => (
+              <optgroup key={offset} label={offset ? "子機" : "親機"}>
+                {Array.from({ length: 40 }, (_, i) => offset + i + 1).map(
+                  (id) => (
+                    <option key={id} value={id}>
+                      キー {id}
+                    </option>
+                  )
+                )}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        <Editor key={keyId} keyId={keyId} call={call} />
+      </section>
+      <Monitor call={call} index={subsystem.index} select={select} />
     </div>
   );
 }
 
-export function RPCTestSection() {
-  const zmkApp = useContext(ZMKAppContext);
-  const { ready, subsystem, call } = useCustomSubsystem(SUBSYSTEM_IDENTIFIER, {
-    encode: (r: Request) => Request.encode(r).finish(),
-    decode: Response.decode,
-  });
-  const { locked } = useStudioLockState();
-  const [inputValue, setInputValue] = useState<number>(42);
-  const [response, setResponse] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [awaitingUnlock, setAwaitingUnlock] = useState(false);
-
-  const sendSampleRequest = async () => {
-    if (!ready) return;
-
-    setIsLoading(true);
-    setResponse(null);
-
-    try {
-      const resp = await call({ sample: { value: inputValue } });
-      setAwaitingUnlock(false);
-      console.log("Decoded response:", resp);
-
-      if (resp?.sample) {
-        setResponse(resp.sample.value);
-      } else if (resp?.error) {
-        setResponse(`Error: ${resp.error.message}`);
-      }
-    } catch (error) {
-      if (isUnlockRequiredError(error)) {
-        setAwaitingUnlock(true);
-      } else {
-        console.error("RPC call failed:", error);
-        setResponse(
-          `Failed: ${error instanceof Error ? error.message : "Unknown error"}`
-        );
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Auto-retry once the device reports it's unlocked again -- covers the
-  // common case where the user presses &studio_unlock after seeing the
-  // prompt below without needing to click "Retry" themselves.
+function Editor({ keyId, call }: { keyId: number; call: Call }) {
+  const [data, setData] = useState<Response>();
+  const [busy, setBusy] = useState(true);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [attempt, retry] = useState(0);
   useEffect(() => {
-    if (awaitingUnlock && !locked) {
-      // This mirrors an external system (the device's lock state) rather
-      // than deriving from props/state, so a direct setState here is
-      // intentional -- see react-hooks/set-state-in-effect's rationale (same
-      // pattern used by useStudioLockState itself).
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setAwaitingUnlock(false);
-      void sendSampleRequest();
+    let active = true;
+    async function read() {
+      // A StrictMode remount can invalidate this load before any I/O.
+      await Promise.resolve();
+      if (!active) return;
+      try {
+        const response = await call({ op: Operation.GET, key: keyId });
+        if (!response) throw new Error("設定を取得できませんでした。");
+        if (active) setData(response);
+      } catch (e) {
+        if (active) setError(describe(e));
+      } finally {
+        if (active) setBusy(false);
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locked]);
-
-  if (!zmkApp) return null;
-
-  if (!subsystem) {
-    return (
-      <section className="card">
-        <div className="warning-message">
-          <p>
-            ⚠️ Subsystem "{SUBSYSTEM_IDENTIFIER}" not found. Make sure your
-            firmware includes the template module. See the{" "}
-            <a href={`https://github.com/${GITHUB_REPO}#readme`}>
-              module README
-            </a>{" "}
-            for firmware setup.
-          </p>
-        </div>
-      </section>
-    );
+    void read();
+    return () => {
+      active = false;
+    };
+  }, [keyId, call, attempt]);
+  async function apply(op: Operation) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await call(
+        op === Operation.CLEAR
+          ? { op, key: keyId }
+          : { op, key: keyId, shallow: data?.shallow, deep: data?.deep }
+      );
+      if (!response) throw new Error("応答がありません。");
+      setData(response);
+      setMessage(
+        op === Operation.CLEAR ? "共通設定に戻しました" : "設定を反映しました"
+      );
+    } catch (e) {
+      setError(describe(e));
+    } finally {
+      setBusy(false);
+    }
   }
-
   return (
-    <section className="card">
-      <h2>RPC Test</h2>
-      <p>Send a sample request to the firmware:</p>
-
-      {locked && (
-        <div className="locked-banner">
-          <p>🔒 ZMK Studio is locked.</p>
-        </div>
-      )}
-
-      <div className="input-group">
-        <label htmlFor="value-input">Value:</label>
-        <input
-          id="value-input"
-          type="number"
-          value={inputValue}
-          onChange={(e) => setInputValue(parseInt(e.target.value) || 0)}
-        />
-      </div>
-
-      <button
-        className="btn btn-primary"
-        disabled={isLoading || locked}
-        onClick={sendSampleRequest}
-      >
-        {isLoading ? "⏳ Sending..." : "📤 Send Request"}
-      </button>
-
-      {awaitingUnlock && (
-        <div className="unlock-prompt card">
-          <p>
-            🔒 ZMK Studio is locked. Press the unlock key (
-            <code>&amp;studio_unlock</code> behavior) on your keyboard — the
-            request will retry automatically.
-          </p>
-          <button className="btn btn-secondary" onClick={sendSampleRequest}>
-            Retry
+    <>
+      {error && <p role="alert">{error}</p>}
+      {!data ? (
+        busy ? (
+          <p>読み込み中…</p>
+        ) : (
+          <button
+            onClick={() => {
+              setBusy(true);
+              setError("");
+              retry(attempt + 1);
+            }}
+          >
+            再試行
           </button>
-        </div>
+        )
+      ) : (
+        <>
+          <p className="note">
+            {keyId === 0
+              ? "個別設定のないキーに適用"
+              : data.overridden
+                ? "個別設定を使用中"
+                : "共通設定を使用中"}
+          </p>
+          {(["shallow", "deep"] as const).map((stage) => {
+            const shallow = stage === "shallow";
+            return (
+              <label key={stage}>
+                {shallow ? "浅押し" : "深押し"}
+                <strong>{data[stage]}%</strong>
+                <input
+                  type="range"
+                  disabled={busy}
+                  aria-label={shallow ? "浅押し" : "深押し"}
+                  value={data[stage]}
+                  min={shallow ? 3 : data.shallow + 1}
+                  max={shallow ? data.deep - 1 : 100}
+                  onChange={(e) => {
+                    setData({ ...data, [stage]: Number(e.target.value) });
+                    setMessage("");
+                  }}
+                />
+              </label>
+            );
+          })}
+          <p className="note">
+            0% は離した状態、100%
+            は底まで押した状態です。深押し中も浅押しは有効です。
+          </p>
+          <div className="actions">
+            <button disabled={busy} onClick={() => apply(Operation.SET)}>
+              {keyId ? "個別に適用" : "全体に適用"}
+            </button>
+            {keyId !== 0 && (
+              <button
+                className="secondary"
+                disabled={busy || !data.overridden}
+                onClick={() => apply(Operation.CLEAR)}
+              >
+                共通設定に戻す
+              </button>
+            )}
+          </div>
+          {!data.persistent && (
+            <p className="note">設定は電源を切るとリセットされます。</p>
+          )}
+          <p role="status">{message}</p>
+        </>
       )}
+    </>
+  );
+}
+function Monitor({
+  call,
+  index,
+  select,
+}: {
+  call: Call;
+  index: number;
+  select: (id: number) => void;
+}) {
+  const subscribe = useContext(ZMKAppContext)?.onNotification;
+  const [floor, setFloor] = useState(5);
+  const [active, setActive] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [halves, update] = useState<Record<number, Uint8Array>>({});
+  useEffect(() => {
+    if (!active || !subscribe || busy) return;
+    let cancelled = false;
+    // Expire stale readings if the final release notification is lost.
+    const stale = new Map<number, number>();
+    const unsubscribe = subscribe({
+      type: "custom",
+      subsystemIndex: index,
+      callback: ({ payload }) => {
+        if (cancelled) return;
+        try {
+          const { firstKey, levels } = Snapshot.decode(payload);
+          if ((firstKey !== 1 && firstKey !== 41) || levels.length > 40) return;
+          update((old) => ({ ...old, [firstKey]: levels }));
+          window.clearTimeout(stale.get(firstKey));
+          stale.set(
+            firstKey,
+            window.setTimeout(() => {
+              if (!cancelled)
+                update((old) => ({ ...old, [firstKey]: new Uint8Array() }));
+            }, 500)
+          );
+        } catch {
+          setError("通知データを読み取れませんでした。");
+        }
+      },
+    });
+    // Firmware ends the stream after 10 seconds without a renewal.
+    const timer = window.setInterval(async () => {
+      try {
+        if (!(await call({ op: Operation.STREAM, enabled: true, floor })))
+          throw new Error("通信が途切れました。");
+      } catch (e) {
+        if (!cancelled) {
+          setActive(false);
+          setError(describe(e));
+        }
+      }
+    }, 4000);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      stale.forEach((id) => window.clearTimeout(id));
+      window.clearInterval(timer);
+    };
+  }, [subscribe, index, call, active, floor, busy]);
 
-      {response && (
-        <div className="response-box">
-          <h3>Response from Firmware:</h3>
-          <pre>{response}</pre>
-        </div>
+  async function toggle() {
+    setBusy(true);
+    setError("");
+    try {
+      if (!(await call({ op: Operation.STREAM, enabled: !active, floor })))
+        throw new Error("応答がありません。");
+      update({});
+      setActive(!active);
+    } catch (e) {
+      setError(describe(e));
+      setActive(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section>
+      <h2>入力モニター</h2>
+      <label>
+        通知する押し込み量<strong>{floor}% 以上</strong>
+        <input
+          type="range"
+          aria-label="通知する押し込み量"
+          min="0"
+          max="100"
+          value={floor}
+          disabled={active || busy}
+          onChange={(e) => setFloor(Number(e.target.value))}
+        />
+      </label>
+      <div className="actions">
+        <button onClick={toggle} disabled={busy}>
+          {active ? "通知を停止" : "通知を開始"}
+        </button>
+        {active && <span className="live">受信中</span>}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <p className="note">
+        キーを押すと現在値を表示します。バーを選ぶと、そのキーの作動点を調整できます。
+      </p>
+      {!active ? (
+        <div className="empty">通知はオフです</div>
+      ) : (
+        <>
+          <div className="levels">
+            {Object.entries(halves).flatMap(([start, values]) =>
+              Array.from(values, (value, i) => {
+                const id = Number(start) + i;
+                if (value === 255) return null;
+                return (
+                  <button key={id} className="level" onClick={() => select(id)}>
+                    キー {id}
+                    {value > 100 ? (
+                      <span role="alert">校正・配線を確認</span>
+                    ) : (
+                      <>
+                        <meter min={0} max={100} value={value} />
+                        <b>{value}%</b>
+                      </>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+          <div className="empty">入力を待っています</div>
+        </>
       )}
     </section>
   );
 }
-
-export default App;

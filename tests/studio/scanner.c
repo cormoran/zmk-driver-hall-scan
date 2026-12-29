@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+#include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/drivers/kscan.h>
+#include <cormoran/hall/backend.h>
+#include <cormoran/hall/frame.h>
+
+static int frame;
+static int sample(const struct device *dev, uint16_t *values) {
+    static const uint16_t input[][2] = {
+        {1240, 2600}, // 24%, 40% (overridden)
+        {1250, 2200}, // 25%, 80%
+        {1750, 2220}, // 75%, 78% (hysteresis)
+        {1730, 4095}, // 73%, clipped
+        {1720, 3000}, // release deep
+        {1220, 3000}, // release shallow
+        {2000, 3000}, // both stages at once
+    };
+    if (frame == ARRAY_SIZE(input)) {
+        return -EIO;
+    }
+    memcpy(values, input[frame++], sizeof(input[0]));
+    return 0;
+}
+
+static const struct hall_backend_api api = {.scan = sample, .count = 2};
+DEVICE_DT_DEFINE(DT_NODELABEL(fake_hall), NULL, NULL, NULL, NULL, POST_KERNEL, 80, &api);
+
+static void record(const struct device *dev, uint32_t row, uint32_t col, bool pressed) {
+    printk("Hall event %d %u %u %d\n", frame, row, col, pressed);
+}
+
+static int exercise(void) {
+    const struct device *dev = DEVICE_DT_GET(DT_NODELABEL(test_hall));
+    if (!device_is_ready(dev) || kscan_enable_callback(dev) != -EINVAL ||
+        hall_level(1000, 1000, 1063, 64) != HALL_FAULT || hall_level(1000, 1000, 1064, 64) != 0 ||
+        hall_level(0, 1000, 2000, 64) != HALL_FAULT || hall_level(2001, 1000, 2000, 64) != 100 ||
+        hall_level(3001, 3000, 2000, 64) != 0 || hall_set(1, 3, 100, false) ||
+        !hall_overridden(1) || hall_set(1, 0, 0, true) || hall_overridden(1) ||
+        hall_get(1).shallow != 25 || hall_set(2, 40, 80, false) ||
+        hall_set(0, 2, 60, false) != -EINVAL || hall_set(81, 5, 20, false) != -EINVAL ||
+        kscan_config(dev, record) || kscan_enable_callback(dev)) {
+        printk("Hall event test failed\n");
+    }
+    return 0;
+}
+SYS_INIT(exercise, APPLICATION, 95);

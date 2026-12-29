@@ -1,14 +1,17 @@
 zephyr_include_directories(include)
-if(CONFIG_ZMK_TEMPLATE_FEATURE)
-    # target_sources(app PRIVATE ...)
-
-    # Split-relay sample: compiled into BOTH split roles, gated on ZMK's own
-    # relay Kconfig -- see include/your-name/template/template_relay.h.
-    if(CONFIG_ZMK_SPLIT_RELAY_EVENT)
-        target_sources(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/split/template_relay.c)
+if(CONFIG_ZMK_HALL)
+    target_sources(app PRIVATE src/settings.c src/stream.c)
+    target_sources_ifdef(CONFIG_BOARD_NRF52_BSIM app PRIVATE tests/ble/bsim.c)
+    target_sources_ifdef(CONFIG_ZMK_HALL_TEST app PRIVATE tests/studio/scanner.c)
+    target_sources_ifdef(CONFIG_ZMK_HALL_TEST_LEVELS app PRIVATE tests/renode/levels.c)
+    if(CONFIG_DT_HAS_CORMORAN_HALL_KSCAN_ENABLED)
+        target_sources(app PRIVATE src/kscan.c)
+    endif()
+    if(CONFIG_DT_HAS_CORMORAN_SLEEP_CHAIN_ENABLED)
+        target_sources(app PRIVATE src/sleep_chain.c)
     endif()
 
-    if(CONFIG_ZMK_TEMPLATE_FEATURE_STUDIO_RPC)
+    if(CONFIG_ZMK_HALL_STUDIO_RPC)
         file(GLOB C_FILES ${CMAKE_CURRENT_SOURCE_DIR}/src/studio/*.c)
         target_sources(app PRIVATE ${C_FILES})
 

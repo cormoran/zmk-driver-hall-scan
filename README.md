@@ -1,236 +1,102 @@
-# cormoran's ZMK Module Template for ZMK (with Custom Studio RPC)
+# zmk-driver-hall-scan
 
-![ZMK Version](https://img.shields.io/badge/ZMK-master-blue)
-[![Test](https://github.com/cormoran/zmk-module-template/actions/workflows/zmk-module.yml/badge.svg?branch=main)](https://github.com/cormoran/zmk-module-template/actions/workflows/zmk-module.yml) [![Devcontainer](https://github.com/cormoran/zmk-module-template/actions/workflows/devcontainer.yml/badge.svg?branch=main)](https://github.com/cormoran/zmk-module-template/actions/workflows/devcontainer.yml)
+磁気スイッチ 1 個を通常の ZMK キー 2 個として扱うモジュールです。
+浅押しと深押しに別々の behavior を割り当て、Web から作動点を変更できます。
+左右の MCU が自分のセンサーを走査します。キーイベントは通常の ZMK 経路を通ります。
 
-This repository contains a template for a ZMK module with Web UI using the **unofficial** custom ZMK Studio RPC protocol.
+## 組み込み
 
-It's extended from ZMK official template with [zmk-west-commands](https://github.com/cormoran/zmk-west-commands), test code template, coding agent support, and custom Studio RPC protocol support.
+カスタム Studio RPC と分割イベント中継に対応する
+[cormoran/zmk](https://github.com/cormoran/zmk) の
+`main+custom-studio-protocol` を使用します。検証時点の ZMK は `1e342d5` です。
+キーボードの west.yml の projects に次の項目を追加し、依存を更新します。
+非公開リポジトリの取得には読み取り権限が必要です。
 
-## Summary
-
-This template includes:
-
-- **Firmware**: Sample custom Studio RPC handler (`src/studio/template_handler.c`)
-- **Protocol**: Protobuf definition (`proto/your-name/template/template.proto`)
-- **Web UI**: React + TypeScript app (`web/`) using [@cormoran/zmk-studio-react-hook](https://github.com/cormoran/react-zmk-studio)
-- **Tests**: Firmware unit tests (`tests/studio/`) and build tests (`tests/zmk-config/`)
-
-Read through the [ZMK Module Creation](https://zmk.dev/docs/development/module-creation) page for details on how to configure this template.
-
-## More Info
-
-For more info on modules, you can read through through the [Zephyr modules page](https://docs.zephyrproject.org/3.5.0/develop/modules.html) and [ZMK's page on using modules](https://zmk.dev/docs/features/modules). [Zephyr's west manifest page](https://docs.zephyrproject.org/3.5.0/develop/west/manifest.html#west-manifests) may also be of use.
-
-## Module User Guide
-
-1. Add dependency to your `config/west.yml`. Note: this module requires a patched ZMK with custom Studio RPC support.
-
-   ```yml
-   manifest:
-       remotes:
-           ...
-           - name: cormoran
-           url-base: https://github.com/cormoran
-       projects:
-           ...
-           - name: zmk-module-template
-           remote: cormoran
-           revision: main+custom-studio-protocol # or latest commit hash
-           import: true
-           ...
-           # Required: patched ZMK with custom Studio RPC support
-           - name: zmk
-           remote: cormoran
-           revision: main+custom-studio-protocol
-           import:
-               file: app/west.yml
-   ```
-
-2. Enable flags in your `config/<shield>.conf`
-
-   ```conf
-   CONFIG_ZMK_TEMPLATE_FEATURE=y
-
-   # Optionally enable custom Studio RPC
-   CONFIG_ZMK_STUDIO=y
-   CONFIG_ZMK_TEMPLATE_FEATURE_STUDIO_RPC=y
-   CONFIG_ZMK_CUSTOM_SETTINGS=y
-   CONFIG_ZMK_CUSTOM_SETTINGS_STUDIO_RPC=y
-   CONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128
-   CONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048
-   ```
-
-3. Implement your custom protocol by editing:
-   - `proto/your-name/template/template.proto` — message types
-   - `src/studio/template_handler.c` — firmware RPC handler
-   - `web/src/App.tsx` — web UI
-
-### Web UI
-
-See [web/README.md](./web/README.md) for web UI development instructions.
-
-### Publishing Web UI
-
-**GitHub Pages**: Merge a pull request into `main+custom-studio-protocol` to deploy to `https://<account>.github.io/<repo>/`.
-
-**Cloudflare Workers (PR previews)**: Configure `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. Previews are optional — when the secrets are absent (e.g. a fresh repo created from this template), the workflow stays green and simply comments on the PR explaining how to enable them instead of deploying.
-
-## Module Development Guide
-
-### Initialize from template
-
-Right after creating a repository from this template, run the initialization
-script and follow the checklist in [AGENTS.md](./AGENTS.md):
-
-```bash
-python3 scripts/init_module.py --namespace <your-github-name> --module <feature-name>
+```yaml
+- name: zmk-driver-hall-scan
+  url: https://github.com/cormoran/zmk-driver-hall-scan
+  revision: codex/init-driver-hall-scan
+  import: true
 ```
 
-It replaces every template placeholder (identifiers, paths, URLs, artifact
-names) and verifies nothing is left (`--verify-only` re-checks at any time).
+実装ブランチを取り込んだ後は revision に main または検証済みコミットを指定できます。
+分割構成は左を親機、右を子機とし、通常の split 設定に次を追加します。
+通信経路はキーボード側で選び、走査用のピンと重複させないでください。
 
-### Setup for running test
+```ini
+# 両側
+CONFIG_ZMK_HALL=y
+CONFIG_ZMK_SPLIT_RELAY_EVENT=y
+CONFIG_ZMK_KSCAN_EVENT_QUEUE_SIZE=80
 
-#### Option0: Dev container (recommended)
-
-Open this repository in VS Code with the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers). The container automatically initializes the west workspace using the isolated layout.
-
-#### Option1: west workspace directory layout
-
-Set west topdir as parent of repository root and download dependencies under `../`.
-This layout is useful to reduce disk usage by sharing dependencies with other zephyr modules.
-The build result is located in `../build`.
-
-```bash
-mkdir west-workspace
-cd west-workspace # this directory becomes west workspace root (topdir)
-git clone <this repository>
-# rm -r .west # if exists to reset workspace
-west init -l . --mf west/west-test-workspace.yml
-west update --narrow
-west zephyr-export
+# 親機のみ
+CONFIG_ZMK_STUDIO=y
+CONFIG_ZMK_HALL_STUDIO_RPC=y
+CONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128
+CONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE=128
 ```
 
-#### Option2: isolated directory layout
+USB 接続なら親機に `studio-rpc-usb-uart` スニペットを追加し、
+キーマップに `&studio_unlock` を割り当てます。単体構成では分割設定を省きます。
+既存の kscan やレイアウトと競合しないようにして、シールドの overlay から
+コントローラーと配列を 1 ファイルずつ読み込みます。
 
-Set west topdir as repository root and download dependencies under `./dependencies`.
-This layout is useful if you don't want to share dependencies to other zephyr modules.
-Dev container and github actions uses this layout.
-The build result is located in `./build`.
-
-```bash
-git clone <this repository>
-cd <cloned directory>
-# Idempotent helper shared with the devcontainer and CI: runs
-# `west init -l west --mf west-test-isolated.yml`, `west update --narrow`,
-# and `west zephyr-export`.
-bash scripts/setup_workspace.sh
+```dts
+#include <hall/xiao_ble.dtsi>
+#include <hall/left-jis.dtsi>
 ```
 
-### Pre-commit
+右側は `right-jis.dtsi`、US 配列は `left-us.dtsi` と `right-us.dtsi`、
+RP2040 Plus は `xiao_rp2040.dtsi` を選びます。
+[配線、全スロット表、位置番号](dts/hall/README.md) を参照してください。
+サンプルの Studio 配置は走査順のグリッドで、上段が浅押し、下段が深押しです。
 
-Every commit need to pass pre-commit verification. The verification contains formatting code and running tests.
+## キーマップと校正
 
-```
-pip install pre-commit
-pre-commit install
+浅押しで行 0 が押され、さらに押すと行 1 も押されます。離すと深い側から順に解除します。
+一度に両方の境界を越えた場合も順番は同じです。たとえば JIS の SWL31 は
+位置 0 に `&kp LSHIFT`、位置 114 に `&kp A` を置くと、浅押しで Shift、
+深押しで Shift+A になります。浅押しに文字を割り当てると深押しに達する前に
+その文字も入力されます。片方だけ使う場合はもう片方に `&none` を置きます。
+各レイヤーには JIS で 148 個、US で 144 個の binding を用意します。
 
-# Run pre-commit manually
-pre-commit run --all-files
-# Run for git staged files
-pre-commit run
-```
+**実機では使用前に校正してください。** 例の 1000 / 3000 は仮値です。
+各キーの離鍵時と底打ち時の 12 bit ADC 値を測定し、各側の `&hall_kscan` の
+`released` と `bottom` 配列を置き換えます。押し込みで値が下がるセンサーにも対応します。
+押し込み率は `(sample - released) / (bottom - released)` を 0〜100% に制限した整数です。
+校正幅が `min-span`（既定 64）未満、ADC 端点（0 / 4095）、読み出し失敗の場合は
+該当キーを解除してモニターに異常を表示します。フレーム取得失敗時はその側の全キーを解除します。
+ADC 端点より内側で生じるセンサー自体の飽和は実測で確認します。
+整定 10 µs と解放 3 µs も暫定値です。実測して `settle-us`、`release-us` を設定します。
+`poll-ms` は 1 フレーム完了後の待ち時間で、既定は 2 ms です。
 
-### Running Test
+## Web 設定
 
-```bash
-# Run unit test + build test and verify the results
+[Web の起動手順](web/README.md) に従い、Chrome または Edge で親機に接続します。
+初期値は浅押し 25%、深押し 75%。3% 以上で浅押しより深押しを大きく設定します。
+解除は各閾値より 2 ポイント低い値を下回ったときです。キー単位の上書きは
+「共通設定に戻す」で削除できます。親機に永続ストレージがある構成では設定を保存します。
+子機は起動時に既定値を使用し、親機からの同期後に設定が反映されます。
+
+入力モニターを開始するときに独立した通知下限を指定します。下限以上のキーが
+ある間は約 50 ms ごとに現在の押し込み率を通知します。0% で全キー表示、
+最後のキーを離すと消去通知を 1 回送ります。ブラウザーからの更新が止まると
+最大約 10 秒で購読が失効します。通知は保存されません。
+
+## 開発とテスト
+
+別の回路では [hall_backend_api](include/cormoran/hall/backend.h) を実装した
+デバイスを `sensor` に指定します。1 回の scan でローカル列順に 12 bit 値を返します。
+SLEEP 信号の制御は [sleep_chain.c](src/sleep_chain.c) 内に閉じています。
+[設計](DESIGN.md) と [テスト用 manifest](west/west-test-isolated.yml) も参照してください。
+
+```sh
 python3 -m unittest
-# Run build test directly
-west zmk-build tests/zmk-config
-# Run unit test directly
-west zmk-test tests -m .
-# Run web tests
-cd web && npm test
-```
-
-### Hardware-free Renode testing
-
-CI boots the firmware in the [Renode](https://renode.io/) emulator (a `Build`
-job step) and runs `tests/renode/` -- `renode_test.py` is the file a module
-built from this template rewrites for its own RPC surface. It uses
-`west zmk-renode-test`'s **`wired-split`** mode: a wired split pair whose central
-answers Studio RPC over the emulated **USB CDC** while the wired split link
-forwards key events, covering both the central-only Studio path and the split
-path. The ELFs are the `usb_wired_central` / `usb_wired_peripheral` artifacts in
-`tests/zmk-config/build.yaml`. Locally:
-
-```bash
-west zmk-build tests/zmk-config -af usb_wired_central
-west zmk-build tests/zmk-config -af usb_wired_peripheral
 west zmk-renode-test tests/renode --mode wired-split \
-    --elf build/usb_wired_central/zephyr/zmk.elf \
-    --peripheral-elf build/usb_wired_peripheral/zephyr/zmk.elf
-```
-
-The module's own split-relay *sample* (the central forwarding a value to the
-peripheral) is not exercised here -- ZMK's relay-over-wired transport is newer
-than this repo's pinned zmk, so it is covered by the BabbleSim BLE test instead
-(see below). Details (the mode + `ZMK_RENODE_*` env contract): see
-[zmk-west-commands' README, `west zmk-renode-test`](https://github.com/cormoran/zmk-west-commands#west-zmk-renode-test)
-and [docs/renode-testing.md](https://github.com/cormoran/zmk-west-commands/blob/main/docs/renode-testing.md).
-
-### Web UI end-to-end testing
-
-`web/e2e/` runs the **web UI itself**, in a headless browser, against this
-module's **real firmware** in Renode -- no hardware (CI's `Web UI E2E Test`
-workflow). `west zmk-web-e2e` boots the DUT, serves its Studio RPC (over the
-emulated USB CDC) to the browser and hands the test a `navigator.serial` shim,
-so the app, its transport, the RPC framing and the firmware are all real -- only
-the browser's serial driver is faked. `rpc.spec.ts` connects through the app's
-own button and round-trips the module's custom RPC; rewrite its assertions for
-your own requests. Locally:
-
-```bash
-west zmk-build tests/zmk-config -af web_e2e
+  --elf build/usb_wired_central/zephyr/zmk.elf \
+  --peripheral-elf build/usb_wired_peripheral/zephyr/zmk.elf
 west zmk-web-e2e --elf build/web_e2e/zephyr/zmk.elf -- npm --prefix web run e2e
 ```
 
-The DUT (the `web_e2e` artifact) is the real `studio-rpc-usb-uart` image with
-Studio locking off -- an emulator has no key to press `&studio_unlock` with.
-Details (the shim's permission model, the `ZMK_WEB_E2E_*` env contract,
-debugging): see
-[zmk-west-commands' docs/zmk-web-e2e.md](https://github.com/cormoran/zmk-west-commands/blob/main/docs/zmk-web-e2e.md).
-
-### Running BLE (BabbleSim) tests
-
-`tests/ble/` runs real `nrf52_bsim` firmware on a simulated radio (x86 Linux
-only; CI's `ble-test` job). The one case, `studio/custom-rpc-split`, checks --
-in a split central+peripheral topology -- that the custom Studio RPC answers
-over the BLE GATT transport while the split link is active, AND that the
-split-relay sample delivers the RPC value to the peripheral (asserted via the
-peripheral's log line). The Studio host side is one declarative
-`studio_requests.json` -- no host C code in this module. Locally:
-
-```bash
-west zmk-ble-test tests/ble -m .   # --auto-accept regenerates snapshots
-```
-
-Details (case-file conventions, JSON DSL, `{prefix}`/`{studio_host}`,
-BabbleSim setup, peripheral assertion): see
-[zmk-west-commands' README, `west zmk-ble-test`](https://github.com/cormoran/zmk-west-commands#west-zmk-ble-test).
-
-### Sync changes from template
-
-Run `Actions > Sync Changes in Template > Run workflow` to get the latest template changes as a pull request.
-
-If the template contains changes in `.github/workflows/*`, register a GitHub personal access token as `GH_TOKEN` repository secret (`repo` + `workflow` scopes).
-
-### Coding agent on actions
-
-Actions for github copilot and claude are available.
-
-- Mention `@copilot`
-- Setup `ANTHROPIC_API_KEY` secret and mention `@claude`
-  - Or fix [claude.yml](./github/workflows/claude.yml) to use `CLAUDE_CODE_OAUTH_TOKEN`
+テスト用ファームウェアには仮の校正値や検証専用のキー設定が含まれます。
+実機用にはご自身のシールド、キーマップ、分割通信の設定を使ってください。
