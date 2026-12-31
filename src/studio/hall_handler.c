@@ -8,6 +8,7 @@
 #include <cormoran/hall/hall.pb.h>
 #include <cormoran/hall/core.h>
 #include <cormoran/hall/diagnostics.h>
+#include <cormoran/hall/tuning.h>
 
 BUILD_ASSERT(CONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE >= 128);
 BUILD_ASSERT(CONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE >= 128);
@@ -21,11 +22,77 @@ static struct zmk_rpc_custom_subsystem_meta meta = {
 ZMK_RPC_CUSTOM_SUBSYSTEM(cormoran__hall, &meta, handle);
 ZMK_RPC_CUSTOM_SUBSYSTEM_RESPONSE_BUFFER(cormoran__hall, cormoran_hall_Response);
 
+static int get_tuning(uint32_t key, cormoran_hall_Tuning *out, bool *overridden) {
+    if (key > 2 * HALL_KEYS)
+        return -EINVAL;
+    struct hall_tuning t;
+    int rc = hall_tuning_get(key, &t, overridden);
+    if (rc)
+        return rc;
+    *out = (cormoran_hall_Tuning){
+        .filter = t.filter,
+        .stroke_um = t.stroke_um,
+        .top = t.top,
+        .bottom = t.bottom,
+        .hysteresis = t.hysteresis,
+        .curve25 = t.curve25,
+        .curve50 = t.curve50,
+        .curve75 = t.curve75,
+        .press = t.rapid[0] >> 4,
+        .release = t.rapid[0] & 15,
+    };
+    return 0;
+}
+
+static int set_tuning(const cormoran_hall_SetTuningRequest *set) {
+    if (set->key > 2 * HALL_KEYS)
+        return -EINVAL;
+    if (!set->has_tuning)
+        return hall_tuning_set(set->key, NULL);
+    const cormoran_hall_Tuning *t = &set->tuning;
+    // Check widths before narrowing. The storage API enforces ranges and consistency.
+    if (t->press > 15 || t->release > 15)
+        return -EINVAL;
+    struct hall_tuning profile = {.rapid = {(t->press << 4) | t->release}};
+    if (!set->key) {
+        if (t->stroke_um > UINT16_MAX || t->filter > UINT8_MAX || t->top > UINT8_MAX ||
+            t->bottom > UINT8_MAX || t->hysteresis > UINT8_MAX || t->curve25 > UINT8_MAX ||
+            t->curve50 > UINT8_MAX || t->curve75 > UINT8_MAX)
+            return -EINVAL;
+        profile.filter = t->filter;
+        profile.stroke_um = t->stroke_um;
+        profile.top = t->top;
+        profile.bottom = t->bottom;
+        profile.hysteresis = t->hysteresis;
+        profile.curve25 = t->curve25;
+        profile.curve50 = t->curve50;
+        profile.curve75 = t->curve75;
+    }
+    return hall_tuning_set(set->key, &profile);
+}
+
 static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *reply) {
     uint32_t key;
     int rc = 0;
     cormoran_hall_Thresholds *out;
     switch (req->which_request_type) {
+    case cormoran_hall_Request_get_tuning_tag: {
+        cormoran_hall_GetTuningResponse *response = &reply->response_type.get_tuning;
+        reply->which_response_type = cormoran_hall_Response_get_tuning_tag;
+        response->has_tuning = true;
+        return get_tuning(req->request_type.get_tuning.key, &response->tuning,
+                          &response->overridden);
+    }
+    case cormoran_hall_Request_set_tuning_tag: {
+        const cormoran_hall_SetTuningRequest *set = &req->request_type.set_tuning;
+        rc = set_tuning(set);
+        if (rc)
+            return rc;
+        cormoran_hall_SetTuningResponse *response = &reply->response_type.set_tuning;
+        reply->which_response_type = cormoran_hall_Response_set_tuning_tag;
+        response->has_tuning = true;
+        return get_tuning(set->key, &response->tuning, &response->overridden);
+    }
     case cormoran_hall_Request_get_tag:
         key = req->request_type.get.key;
         if (key > 2 * HALL_KEYS) {
@@ -174,6 +241,8 @@ void hall_send_page(const struct hall_page *page) {
                                        .saved = page->saved};
     snapshot.sensors.size = page->size * sizeof(struct hall_record);
     memcpy(snapshot.sensors.bytes, page->records, snapshot.sensors.size);
+    snapshot.filtered.size = page->size * sizeof(uint16_t);
+    memcpy(snapshot.filtered.bytes, page->filtered, snapshot.filtered.size);
     notify(&snapshot);
 }
 

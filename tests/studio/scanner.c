@@ -10,6 +10,8 @@
 #include <zephyr/drivers/kscan.h>
 #include <cormoran/hall/backend.h>
 #include <cormoran/hall/frame.h>
+#include <cormoran/hall/tuning.h>
+#include <cormoran/hall/he.h>
 #include <cormoran/hall/diagnostics.h>
 
 static bool check_edits(void) {
@@ -37,9 +39,22 @@ extern size_t hall_test_used(void);
 // Exercise both a normal keymap position and an extra binding through
 // the real driver, scanner, work timers and Zephyr input callbacks.
 static int fast_count, slow_count, errors, stopped;
-static bool moving;
+static bool moving, half_height;
+static int wheel_count;
 static void observe(struct input_event *evt, void *unused) {
-    if (evt->dev == DEVICE_DT_GET(DT_NODELABEL(fast))) {
+    if (evt->dev == DEVICE_DT_GET(DT_NODELABEL(test_hall))) {
+        if (evt->type != HALL_EV_HE || evt->code > 1 || evt->value < 0 || evt->value > 4000 ||
+            !evt->sync)
+            errors++;
+        if (evt->code == HALL_HE_RC(0, 0) && evt->value == 2000)
+            half_height = true;
+    } else if (evt->dev == DEVICE_DT_GET(DT_NODELABEL(fast))) {
+        if (evt->code == INPUT_REL_WHEEL) {
+            if (evt->value != -1 || !evt->sync)
+                errors++;
+            wheel_count++;
+            return;
+        }
         fast_count++;
         if (evt->type != INPUT_EV_REL || evt->code != INPUT_REL_X || evt->value != 10 || !evt->sync)
             errors++;
@@ -61,7 +76,7 @@ static K_WORK_DELAYABLE_DEFINE(motion_test, check_motion);
 static void check_motion(struct k_work *work) {
     static int step;
     if (step == 0) {
-        if (move(0, 4, HALL_X_POS, true) >= 0 || move(0, 3, 4, true) >= 0 ||
+        if (move(0, 4, HALL_X_POS, true) >= 0 || move(0, 3, 8, true) >= 0 ||
             move(0, 3, HALL_X_POS, true) || move(HALL_EXTRA_POSITION + 1, 9, HALL_Y_NEG, true))
             errors++;
         step++;
@@ -86,7 +101,14 @@ static void check_motion(struct k_work *work) {
         hall_motion_reset();
         step++;
         k_work_schedule(&motion_test, K_MSEC(40));
+    } else if (step == 3) {
+        if (move(0, 3, HALL_WHEEL_DOWN, true))
+            errors++;
+        step++;
+        k_work_schedule(&motion_test, K_MSEC(40));
     } else {
+        move(0, 3, HALL_WHEEL_DOWN, false);
+        printk("Hall event HE wheel %s\n", half_height && wheel_count ? "passed" : "failed");
         if (errors || fast_count < slow_count * 2 || slow_count < 3 ||
             fast_count + slow_count != stopped)
             printk("Hall event motion failed %d %d %d %d\n", errors, fast_count, slow_count,
@@ -159,7 +181,9 @@ static int sample(const struct device *dev, uint16_t *values) {
         {1750, 2220}, // 75%, 78% (hysteresis)
         {1730, 4095}, // 73%, clipped
         {1720, 3000}, // primary held
-        {1220, 3000}, // release primary
+        {1605, 3000}, // 60% release from peak despite remaining above primary
+        {1625, 3000}, // 62% below re-press sensitivity
+        {1636, 3000}, // 63% re-press from trough
         {2000, 3000}, // full travel
     };
     if (moving) {
@@ -181,7 +205,7 @@ static void record(const struct device *dev, uint32_t row, uint32_t col, bool pr
     if (moving)
         return;
     printk("Hall event %d %u %u %d\n", frame, row, col, pressed);
-    if (frame == 7 && !pressed) {
+    if (frame == 9 && !pressed) {
         moving = true;
         k_work_schedule(&motion_test, K_MSEC(10));
     }
@@ -196,6 +220,15 @@ static int exercise(void) {
         printk("Hall event layout switch failed\n");
         return -EINVAL;
     }
+    struct hall_tuning profile = HALL_TUNING_DEFAULT, bank;
+    profile.rapid[0] = 0x34;
+    if (hall_tuning_set(0, &profile) || hall_test_used() != 10 ||
+        hall_tuning_set(1, &(struct hall_tuning){0}) || hall_test_used() != 12)
+        errors++;
+    hall_tuning_read(&bank);
+    if (bank.rapid[0] || bank.rapid[1] != 0x34 || hall_tuning_set(1, NULL) ||
+        hall_tuning_set(0, &(struct hall_tuning)HALL_TUNING_DEFAULT))
+        errors++;
     if (!device_is_ready(dev) || hall_level(1000, 1000, 1063, 64) != HALL_FAULT ||
         hall_level(1000, 1000, 1064, 64) != 0 || hall_level(0, 1000, 2000, 64) != HALL_FAULT ||
         hall_level(2001, 1000, 2000, 64) != 100 || hall_level(3001, 3000, 2000, 64) != 0 ||
@@ -212,8 +245,8 @@ static int exercise(void) {
         hall_set(1, (struct hall_setting){.polarity = 4}) != -EINVAL ||
         hall_set(2, (struct hall_setting){.primary = 40}) ||
         hall_set(0, (struct hall_setting){.primary = 2}) != -EINVAL ||
-        hall_set(81, (struct hall_setting){.primary = 5}) != -EINVAL || kscan_config(dev, record) ||
-        kscan_enable_callback(dev)) {
+        hall_set(81, (struct hall_setting){.primary = 5}) != -EINVAL ||
+        hall_tuning_set(1, &profile) || kscan_config(dev, record) || kscan_enable_callback(dev)) {
         printk("Hall event test failed\n");
     }
     return 0;

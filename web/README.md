@@ -44,10 +44,43 @@ range, IDs follow the backend's local column order. The keyboard's active
 ZMK layout supplies the corresponding key positions and legends. Unused
 IDs in each range stay reserved.
 
+## Tune the signal and Rapid Trigger
+
+Open **入力補正・ラピッドトリガー** with **全キー共通** selected. Changes take
+effect when you press **入力補正を反映**. Apply changes before switching keys
+or closing the panel.
+
+- Compare raw ADC and filtered ADC on the selected key in **生 ADC・校正**.
+  The median filter removes isolated spikes. The two smoothing modes reduce
+  smaller fluctuations at the cost of some delay. Calibration always uses
+  the raw samples.
+- Enter the full stroke in micrometers, or leave it at zero if unknown.
+  A 3.5 mm switch uses 3500 µm. Distance labels are estimates and depend on
+  your switch and the response curve.
+- At 25%, 50% and 75% of the calibrated ADC span, set the corresponding
+  percentage of physical travel. The graph joins these points with straight
+  lines. Keep the values strictly increasing. Use **直線に戻す** for a
+  linear response when measurements are unavailable.
+- Set the release and bottom dead zones to ignore travel near each end.
+  The remaining stroke maps to 0–100%. Fixed thresholds use hysteresis to
+  prevent repeated switching near one point.
+- Rapid Trigger acts on the primary binding. After the initial threshold
+  crossing, the release slider sets how far the switch must rise from its
+  deepest point. The re-press slider sets the distance back down from its
+  shallowest point. Both use 1–15% of the active stroke. Fully releasing
+  the switch resets the initial threshold.
+
+Select an individual key to override Rapid Trigger, including turning it
+off on just that key. Check **キー … だけ上書きする** and apply with
+**ラピッドトリガーを反映**. Uncheck the override and apply to inherit again.
+These overrides are independent of the primary threshold and extra binding.
+
 ## Assign pointer movement
 
 Select a magnetic switch, enable the extra action and choose **Hall Move**.
-Pick an output by its Device Tree display name and select +X, -X, +Y or -Y.
+Pick an output by its Device Tree display name. Choose +X, -X, +Y, -Y,
+or one of the four vertical or horizontal scroll directions offered by
+the firmware.
 Set the extra threshold and apply. To move without also typing, use a
 standard Hall Move binding in Studio or assign None to the primary action.
 Speed grows with travel. The output interval is set in the

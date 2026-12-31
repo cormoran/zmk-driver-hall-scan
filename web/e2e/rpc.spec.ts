@@ -14,7 +14,37 @@ test("Studio reads, overrides and restores a Hall key", async ({
     page.getByText(process.env.ZMK_WEB_E2E_DEVICE_NAME || "Module Test")
   ).toBeVisible();
   await expect(page.getByLabel("標準閾値", { exact: true })).toHaveValue("25");
+  const tuning = page.getByRole("button", {
+    name: /入力補正・ラピッドトリガー/,
+  });
+  await tuning.click();
+  const filter = page.getByLabel("ノイズフィルター");
+  const previous = await filter.inputValue();
+  const changed = previous === "1" ? "2" : "1";
+  await filter.selectOption(changed);
+  await page.getByRole("button", { name: "入力補正を反映" }).click();
+  await expect(page.getByText("入力補正を反映しました")).toBeVisible();
   await page.getByLabel("設定対象").selectOption("41");
+  await page.getByLabel("キー 41 だけ上書きする").check();
+  await page.getByLabel("ラピッドトリガーを有効にする").check();
+  const apply = page.getByRole("button", { name: "ラピッドトリガーを反映" });
+  await apply.click();
+  await expect(
+    page.getByText("キー 41 のラピッドトリガーを設定しました")
+  ).toBeVisible();
+  await page.getByLabel("設定対象").selectOption("0");
+  await expect(filter).toHaveValue(changed);
+  await filter.selectOption(previous);
+  await page.getByRole("button", { name: "入力補正を反映" }).click();
+  await expect(page.getByText("入力補正を反映しました")).toBeVisible();
+  await page.getByLabel("設定対象").selectOption("41");
+  await expect(page.getByLabel("ラピッドトリガーを有効にする")).toBeChecked();
+  await page.getByLabel("キー 41 だけ上書きする").uncheck();
+  await apply.click();
+  await expect(
+    page.getByText("キー 41 のラピッドトリガーを共通設定に戻しました")
+  ).toBeVisible();
+  await tuning.click();
   await expect(page.getByText("共通設定を使用中")).toBeVisible();
   await page.getByLabel("磁気スイッチの極性").selectOption("2");
   await page.getByLabel("標準閾値を上書き").check();
@@ -34,6 +64,7 @@ test("Studio reads, overrides and restores a Hall key", async ({
   await expect(page.getByText("通知はオフです")).toBeVisible();
   await page.getByRole("button", { name: "生 ADC・校正" }).click();
   await page.getByLabel("設定対象").selectOption("1");
+  await expect(page.getByText("1475", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "生 ADC を離鍵値に採用" }).click();
   await expect(page.getByLabel("離鍵値を編集")).toHaveValue("1480");
   await page.getByLabel("底打ち値を編集").fill("2700");

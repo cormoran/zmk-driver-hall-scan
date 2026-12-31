@@ -3,8 +3,18 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
 #include <cormoran/hall/core.h>
+#include <cormoran/hall/tuning.h>
 
 #define DEFAULT_PRIMARY 25
+
+// Rapid Trigger is either off in both directions or enabled in both.
+static inline bool valid_rapid(uint8_t rapid) { return !rapid || ((rapid >> 4) && (rapid & 15)); }
+
+static inline bool valid_tuning(const struct hall_tuning *t) {
+    return t->filter <= 3 && (!t->stroke_um || (t->stroke_um >= 1000 && t->stroke_um <= 10000)) &&
+           t->top <= 30 && t->bottom <= 30 && t->hysteresis >= 1 && t->hysteresis <= 10 &&
+           t->curve25 && t->curve25 < t->curve50 && t->curve50 < t->curve75 && t->curve75 < 100;
+}
 
 #if IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
 #include <cormoran/zmk/custom_settings.h>
@@ -148,6 +158,139 @@ static int store(const struct zmk_custom_setting *setting, const uint8_t *data, 
     return rc;
 }
 
+// The global record is the first ten bytes through rapid[0]. Use little-endian
+// for the only multi-byte field. The same pool also holds key bindings.
+#define TUNING_BYTES 10
+BUILD_ASSERT(offsetof(struct hall_tuning, rapid) == TUNING_BYTES - 1);
+#define TUNING_SETTING(symbol, bytes, name)                                                        \
+    ZMK_CUSTOM_SETTING_DEFINE_POOLED(                                                              \
+        symbol, bytes, hall_pool, "cormoran__hall", name, ZMK_CUSTOM_SETTING_VALUE_TYPE_BYTES,     \
+        HALL_EMPTY, ZMK_CUSTOM_SETTING_CONFIDENTIALITY_DEVICE_PRIVATE,                             \
+        ZMK_CUSTOM_SETTING_PERMISSION_SECURE, ZMK_CUSTOM_SETTING_PERMISSION_SECURE,                \
+        ZMK_CUSTOM_SETTING_NO_CONSTRAINT)
+TUNING_SETTING(global_tuning, TUNING_BYTES, "tuning");
+
+// Two sparse pages per bank fit even the smaller 64-byte settings limit.
+// Store a key and packed sensitivities so an explicit off differs from absence.
+#define RAPID_KEYS (HALL_KEYS / 2)
+BUILD_ASSERT(PAGE_BYTES >= 2 * RAPID_KEYS);
+#define RAPID_PAGE(n, _) TUNING_SETTING(rapid_##n, 2 * RAPID_KEYS, "rapid" #n);
+LISTIFY(4, RAPID_PAGE, ())
+#define RAPID_REF(n, _) &rapid_##n
+static const struct zmk_custom_setting *const rapid_pages[] = {LISTIFY(4, RAPID_REF, (, ))};
+
+static int load_tuning(struct hall_tuning *out) {
+    size_t len;
+    *out = (struct hall_tuning)HALL_TUNING_DEFAULT;
+    int rc = zmk_custom_setting_read_into(&global_tuning, out, TUNING_BYTES, &len, NULL);
+    if (rc || !len)
+        return rc;
+    out->stroke_um = sys_le16_to_cpu(out->stroke_um);
+    return len == TUNING_BYTES && valid_tuning(out) && valid_rapid(out->rapid[0]) ? 0 : -EINVAL;
+}
+
+static int load_rapid(int index, struct page *page) {
+    int rc = zmk_custom_setting_read_into(rapid_pages[index], page->bytes, 2 * RAPID_KEYS,
+                                          &page->len, NULL);
+    if (rc)
+        return rc;
+    if (page->len % 2)
+        return -EINVAL;
+    uint32_t seen = 0;
+    for (size_t i = 0; i < page->len; i += 2) {
+        int slot = page->bytes[i] - 1 - index * RAPID_KEYS;
+        if (slot < 0 || slot >= RAPID_KEYS || (seen & BIT(slot)) ||
+            !valid_rapid(page->bytes[i + 1]))
+            return -EINVAL;
+        seen |= BIT(slot);
+    }
+    return 0;
+}
+
+static size_t rapid_offset(const struct page *page, uint8_t key) {
+    size_t i = 0;
+    while (i < page->len && page->bytes[i] != key)
+        i += 2;
+    return i;
+}
+
+int hall_tuning_get(uint8_t key, struct hall_tuning *out, bool *overridden) {
+    if (key > LAST_KEY)
+        return -EINVAL;
+    *overridden = false;
+    int rc = load_tuning(out);
+    if (!key || rc)
+        return rc;
+    struct page page;
+    rc = load_rapid((key - 1) / RAPID_KEYS, &page);
+    if (rc)
+        return rc;
+    size_t i = rapid_offset(&page, key);
+    if (i < page.len) {
+        *overridden = true;
+        out->rapid[0] = page.bytes[i + 1];
+    }
+    return 0;
+}
+
+static int update_tuning(uint8_t key, const struct hall_tuning *profile) {
+    if (key > LAST_KEY || (profile && !valid_rapid(profile->rapid[0])))
+        return -EINVAL;
+    if (!key) {
+        if (!profile || !valid_tuning(profile))
+            return -EINVAL;
+        struct hall_tuning defaults = HALL_TUNING_DEFAULT;
+        uint8_t data[TUNING_BYTES];
+        memcpy(data, profile, sizeof(data));
+        sys_put_le16(profile->stroke_um, data);
+        return store(&global_tuning, data,
+                     memcmp(data, &defaults, sizeof(data)) ? sizeof(data) : 0);
+    }
+    struct page page;
+    int index = (key - 1) / RAPID_KEYS;
+    int rc = load_rapid(index, &page);
+    if (rc)
+        return rc;
+    size_t i = rapid_offset(&page, key);
+    if (profile) {
+        page.bytes[i] = key;
+        page.bytes[i + 1] = profile->rapid[0];
+        if (i == page.len)
+            page.len += 2;
+    } else if (i < page.len) {
+        page.len -= 2;
+        memmove(page.bytes + i, page.bytes + i + 2, page.len - i);
+    } else {
+        return 0;
+    }
+    return store(rapid_pages[index], page.bytes, page.len);
+}
+
+int hall_tuning_set(uint8_t key, const struct hall_tuning *profile) {
+    k_mutex_lock(&edit_lock, K_FOREVER);
+    int rc = update_tuning(key, profile);
+    k_mutex_unlock(&edit_lock);
+    if (!rc)
+        hall_sync();
+    return rc;
+}
+
+static void tuning_bank(struct hall_tuning *out, int bank) {
+    if (load_tuning(out))
+        *out = (struct hall_tuning)HALL_TUNING_DEFAULT;
+    memset(out->rapid, out->rapid[0], HALL_KEYS);
+    struct page page;
+    for (int j = 0; j < 2; j++) {
+        if (load_rapid(2 * bank + j, &page))
+            continue;
+        for (size_t i = 0; i < page.len; i += 2)
+            out->rapid[page.bytes[i] - 1 - bank * HALL_KEYS] = page.bytes[i + 1];
+    }
+}
+
+void hall_tuning_read(struct hall_tuning *out) { tuning_bank(out, 0); }
+void hall_tuning_export(struct hall_tuning *out) { tuning_bank(out, 1); }
+
 static int update(uint32_t key, struct hall_setting s) {
     if (s.polarity > HALL_AUTOMATIC || key > 2 * HALL_KEYS || (s.primary && !valid(s.primary)))
         return -EINVAL;
@@ -267,6 +410,23 @@ void hall_thresholds(struct hall_pair *out) {
 // Volatile scan thresholds only. Bindings never leave the central.
 static struct hall_pair remote[HALL_KEYS];
 static struct k_spinlock lock;
+static struct hall_tuning remote_tuning = HALL_TUNING_DEFAULT;
+void hall_tuning_import(const struct hall_tuning *profile) {
+    if (!valid_tuning(profile))
+        return;
+    for (int i = 0; i < HALL_KEYS; i++)
+        if (!valid_rapid(profile->rapid[i]))
+            return;
+    k_spinlock_key_t k = k_spin_lock(&lock);
+    remote_tuning = *profile;
+    k_spin_unlock(&lock, k);
+}
+void hall_tuning_read(struct hall_tuning *out) {
+    k_spinlock_key_t k = k_spin_lock(&lock);
+    *out = remote_tuning;
+    k_spin_unlock(&lock, k);
+}
+
 void hall_import(const struct hall_pair *pairs) {
     for (int i = 0; i < HALL_KEYS; i++) {
         struct hall_pair p = pairs[i];
@@ -295,6 +455,8 @@ struct hall_pair hall_get(uint8_t key) {
     return p;
 }
 #else
+void hall_tuning_read(struct hall_tuning *out) { *out = (struct hall_tuning)HALL_TUNING_DEFAULT; }
+void hall_tuning_export(struct hall_tuning *out) { hall_tuning_read(out); }
 struct hall_pair hall_get(uint8_t key) { return (struct hall_pair){DEFAULT_PRIMARY, 0, 0}; }
 void hall_thresholds(struct hall_pair *out) {
     for (int i = 0; i < HALL_KEYS; i++)

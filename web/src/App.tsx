@@ -4,6 +4,7 @@ import { usbConnector } from "./usb";
 import { call_rpc } from "@zmkfirmware/zmk-studio-ts-client";
 import type { Extra } from "./proto/cormoran/hall/hall";
 import { Keyboard } from "./Keyboard";
+import { TuningPanel } from "./TuningPanel";
 import { legend } from "./legend";
 import { readBehavior, type BehaviorOption } from "./behaviors";
 import { connect as gattConnect } from "@zmkfirmware/zmk-studio-ts-client/transport/gatt";
@@ -194,6 +195,7 @@ function ActivePanel({ call, index }: { call: Call; index: number }) {
         select={select}
         halves={halves}
       />
+      <TuningPanel keyId={keyId} call={call} />
       <div className="grid">
         <section>
           <h2>作動点</h2>

@@ -66,6 +66,27 @@ int main(void) {
     assert(!strcmp(events,"PpXPpxXPpxPXxp"));
     SAMPLE(70); pair.extra=0; SAMPLE(70); SAMPLE(0);
     assert(!strcmp(events,"PpXPpxXPpxPXxpPXxp"));
+    n=0;
+    memset(events,0,sizeof(events));
+    struct hall_trigger trigger={0};
+    pair.extra=70;
+#define RT(x) hall_step_tuned(&state,7,x,pair,emit,&trigger,5,0x43)
+    RT(39); RT(40); RT(60); RT(80); RT(78);
+    assert(!strcmp(events,"PX"));
+    RT(77); RT(73); RT(70); RT(71); RT(73);
+    assert(!strcmp(events,"PXp"));
+    RT(74); RT(64); RT(62); RT(63); RT(66);
+    assert(!strcmp(events,"PXpPxpP"));
+    RT(0); RT(12); RT(17);
+    assert(!strcmp(events,"PXpPxpPp"));
+    RT(100); RT(HALL_FAULT); RT(16);
+    assert(!strcmp(events,"PXpPxpPpPXxp"));
+    pair.primary=3;
+    pair.extra=0;
+    hall_step_tuned(&state,7,3,pair,emit,&trigger,10,0);
+    assert(state==1);
+    hall_step_tuned(&state,7,0,pair,emit,&trigger,10,0);
+    assert(state==0);
 }
 """,
                 text=True,

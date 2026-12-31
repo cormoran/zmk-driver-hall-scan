@@ -295,6 +295,66 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
         self.assertEqual(reply.thresholds.polarity, 0)
         self.call(set=dict(primary=25))
 
+    def test_tuning(self):
+        old = self.call(get_tuning={}).tuning
+        params = dict(
+            filter=3,
+            stroke_um=3500,
+            top=5,
+            bottom=10,
+            hysteresis=4,
+            curve25=10,
+            curve50=35,
+            curve75=67,
+            press=2,
+            release=5,
+        )
+        try:
+            saved = self.call(set_tuning=dict(tuning=params))
+            self.assertFalse(saved.overridden)
+            self.assertEqual(saved.tuning, self.hall_pb2.Tuning(**params))
+            for key in (1, 40, 41, 80):
+                inherited = self.call(get_tuning=dict(key=key))
+                self.assertFalse(inherited.overridden)
+                self.assertEqual(inherited.tuning, saved.tuning)
+                disabled = self.call(set_tuning=dict(key=key, tuning={}))
+                self.assertTrue(disabled.overridden)
+                self.assertEqual(disabled.tuning.press, 0)
+                self.assertEqual(disabled.tuning.stroke_um, 3500)
+
+            # An unrelated threshold edit does not clear a tuning override.
+            self.call(set=dict(key=41, primary=28))
+            self.call(clear=dict(key=41))
+            self.assertTrue(self.call(get_tuning=dict(key=41)).overridden)
+            self.call(set_tuning=dict(key=80, tuning=dict(press=15, release=1)))
+            self.call(set_tuning=dict(tuning={**params, "press": 8}))
+            per_key = self.call(get_tuning=dict(key=80)).tuning
+            self.assertEqual((per_key.press, per_key.release), (15, 1))
+            self.assertEqual(self.call(get_tuning=dict(key=1)).tuning.press, 0)
+            cleared = self.call(set_tuning=dict(key=80))
+            self.assertFalse(cleared.overridden)
+            self.assertEqual(cleared.tuning.press, 8)
+            for field, value in (
+                ("curve25", 0),
+                ("curve50", 67),
+                ("curve75", 100),
+                ("stroke_um", 65536),
+                ("filter", 256),
+                ("hysteresis", 0),
+                ("top", 31),
+                ("bottom", 31),
+                ("press", 0),
+                ("release", 16),
+            ):
+                with self.subTest(field=field, value=value):
+                    bad = dict(tuning={**params, field: value})
+                    self.assertEqual(self.call(error=True, set_tuning=bad).code, -22)
+            self.assertEqual(self.call(get_tuning={}).tuning.press, 8)
+        finally:
+            for key in (1, 40, 41, 80):
+                self.call(set_tuning=dict(key=key))
+            self.call(set_tuning=dict(tuning=old))
+
     def test_invalid_requests(self):
         for fields in (
             {"start_calibration": {"first_key": 2}},
@@ -305,6 +365,10 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
             {"cancel_calibration": {"first_key": 81}},
             {},
             {"get": {"key": 256}},
+            {"get_tuning": {"key": 256}},
+            {"set_tuning": {"key": 81}},
+            {"set_tuning": {"key": 1, "tuning": {"press": 1, "release": 0}}},
+            {"set_tuning": {}},
             {"set": {"primary": 40, "key": 1, "extra": {"threshold": 40}}},
             {"clear": {}},
             {"stream": {"enabled": True, "floor": 101}},

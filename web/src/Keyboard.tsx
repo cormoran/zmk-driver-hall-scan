@@ -15,6 +15,7 @@ type Sensor = {
   time: number;
   stored: Pair | null;
   raw: number;
+  filtered?: number;
   up: number;
   down: number;
   position: number;
@@ -60,6 +61,11 @@ function mergePage(old: Halves, page: Snapshot): Halves {
       : {};
   const time = Date.now();
   const view = new DataView(sensors.buffer, sensors.byteOffset, sensors.length);
+  const { filtered } = page;
+  const processed =
+    filtered.length === sensors.length / 6
+      ? new DataView(filtered.buffer, filtered.byteOffset, filtered.length)
+      : undefined;
   for (let i = 0; i < sensors.length; i += 12) {
     keys[firstKey + i / 12] = {
       stored: sensors[i + 7]
@@ -70,6 +76,7 @@ function mergePage(old: Halves, page: Snapshot): Halves {
         : null,
       time,
       raw: view.getUint16(i, true),
+      filtered: processed?.getUint16(i / 6, true),
       up: view.getUint16(i + 2, true),
       down: view.getUint16(i + 4, true),
       position: sensors[i + 6],
@@ -475,7 +482,7 @@ export function Keyboard({
                   />
                   <text x={w / 2} y={h / 2 - 5}>
                     {move
-                      ? direction
+                      ? direction.replace("スクロール ", "WH ")
                       : label.length > 6
                         ? label.slice(0, 4) + "…"
                         : label}
@@ -515,7 +522,13 @@ export function Keyboard({
           </p>
           {sensor && sensor.level !== 255 && clock - sensor.time < 1800 && (
             <p className="readout">
-              キー {selected} 生 ADC <b>{sensor.raw}</b> 離鍵 {sensor.up}
+              キー {selected} 生 ADC <b>{sensor.raw}</b>{" "}
+              {sensor.filtered !== undefined && (
+                <>
+                  フィルター後 <b>{sensor.filtered}</b>{" "}
+                </>
+              )}
+              離鍵 {sensor.up}
               底打ち {sensor.down || "未測定"} 押し込み{" "}
               {sensor.level <= 100 ? sensor.level + "%" : "—"}{" "}
               {sensor.fault && "校正・配線を確認"}

@@ -7,11 +7,11 @@
 // Sum all contributors before rounding, so equal opposing keys cancel.
 // Carry hundredths of a count between ticks for small motions.
 struct motion {
-    int32_t axis[2];
+    int32_t axis[4];
 };
 
 static inline void motion_add(struct motion *m, uint8_t direction, uint8_t level, uint8_t step) {
-    if (direction > HALL_Y_NEG || level > 100)
+    if (direction > HALL_WHEEL_LEFT || level > 100)
         return;
     m->axis[direction / 2] += (direction & 1 ? -1 : 1) * level * step;
 }

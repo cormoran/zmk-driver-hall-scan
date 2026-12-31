@@ -1,6 +1,48 @@
 // SPDX-License-Identifier: MIT
 #include <assert.h>
 #include <cormoran/hall/profile.h>
+#include <cormoran/hall/signal.h>
+
+static void test_signal(void) {
+    struct hall_filter f = {0};
+    assert(hall_filter_sample(&f, 2000, 0) == 2000);
+    assert(hall_filter_sample(&f, 1000, 2) == 1000);
+    assert(hall_filter_sample(&f, 1800, 2) == 1000);
+    assert(hall_filter_sample(&f, 1000, 2) == 1000);
+    assert(hall_filter_sample(&f, 1040, 2) == 1020);
+    assert(hall_filter_sample(&f, 1040, 2) == 1030);
+    assert(hall_filter_sample(&f, 2300, 2) == 1035);
+    assert(hall_filter_sample(&f, 2300, 2) == 2300);
+    assert(hall_filter_sample(&f, 4095, 2) == 4095);
+    assert(hall_filter_sample(&f, 1020, 3) == 1020);
+    assert(hall_filter_sample(&f, 980, 3) == 1020);
+    assert(hall_filter_sample(&f, 980, 3) == 1010);
+    assert(hall_filter_sample(&f, 0, 3) == 0);
+    assert(hall_filter_sample(&f, 2000, 1) == 2000);
+    assert(hall_filter_sample(&f, 1980, 1) == 2000);
+    assert(hall_filter_sample(&f, 1980, 1) == 1980);
+
+    struct hall_tuning t = HALL_TUNING_DEFAULT;
+    for (int x = 0; x <= 4095; x++) {
+        for (int direction = -1; direction <= 1; direction += 2) {
+            int down = 2000 + 1800 * direction;
+            int depth = hall_curve(x, 2000, down, 64, &t);
+            assert(hall_depth(depth, &t) == hall_level(x, 2000, down, 64));
+        }
+    }
+    t.curve25 = 10;
+    t.curve50 = 40;
+    t.curve75 = 90;
+    t.top = 10;
+    t.bottom = 10;
+    assert(hall_curve(1250, 1000, 2000, 64, &t) == 1000);
+    assert(hall_curve(1625, 1000, 2000, 64, &t) == 6500);
+    assert(hall_curve(1500, 2000, 1000, 64, &t) == 4000);
+    assert(hall_depth(1000, &t) == 0 && hall_depth(9000, &t) == 100);
+    assert(hall_depth(5000, &t) == 50 && hall_depth(-1, &t) == HALL_FAULT);
+    assert(hall_height(6500, 4000) == 1400 && hall_height(-1, 4000) == 4000);
+    assert(hall_curve(2000, 2000, 2063, 64, &t) < 0);
+}
 
 static void test_release_noise(void) {
     struct calibration c = {.count = 40, .span = 64};
@@ -51,6 +93,7 @@ static void test_release_noise(void) {
 }
 
 int main(void) {
+    test_signal();
     test_release_noise();
     assert(sizeof(struct hall_codes) == 2 && profile_size(40) == 82);
     for (int x = 1; x < 4095; x++) {

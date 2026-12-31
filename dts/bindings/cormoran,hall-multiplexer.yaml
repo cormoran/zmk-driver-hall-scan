@@ -1,0 +1,36 @@
+# Hardware properties adapted from cr3eperall/zmk-feature-hall-effect
+# Copyright (c) 2025 cr3eperall
+# SPDX-License-Identifier: MIT
+description: |
+  Always-powered Hall sensors routed through analog multiplexers sharing
+  an address bus. Scan in ascending address order, then in child declaration
+  order for each address. Omit channels outside their inclusive ranges.
+
+compatible: "cormoran,hall-multiplexer"
+include: base.yaml
+
+properties:
+  address-gpios:
+    type: phandle-array
+    required: true
+    description: One to eight address lines, least significant bit first.
+  address-to-read-delay:
+    type: int
+    default: 0
+    description: Settling time in microseconds after selecting an address.
+
+child-binding:
+  description: One analog multiplexer output.
+  properties:
+    io-channels:
+      type: phandle-array
+      required: true
+      description: One single-ended 12-bit ADC channel.
+    address-range-min:
+      type: int
+      required: true
+      description: First populated address, inclusive.
+    address-range-max:
+      type: int
+      required: true
+      description: Last populated address, inclusive.

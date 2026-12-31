@@ -11,6 +11,7 @@ HARNESS = r"""
 #include <assert.h>
 #include <stdint.h>
 #include <cormoran/hall/core.h>
+#include <cormoran/hall/tuning.h>
 #include <cormoran/hall/diagnostics.h>
 int hall_command(enum hall_action action,uint32_t first,bool enabled){return 0;}
 
@@ -49,6 +50,17 @@ static int64_t k_uptime_get(void) { return now; }
 typedef void zmk_event_t;
 struct lock_event { int state; };
 #define as_zmk_studio_core_lock_state_changed(e) ((const struct lock_event *)(e))
+#define as_hall_tuning_update(e) ((const struct hall_tuning_update *)(e))
+static struct hall_tuning tuning_bank;
+void hall_tuning_read(struct hall_tuning *out) { *out = tuning_bank; }
+void hall_tuning_export(struct hall_tuning *out) { *out = tuning_bank; }
+void hall_tuning_import(const struct hall_tuning *in) { tuning_bank = *in; }
+static int tuning_updates;
+#define raise_hall_tuning_update(packet) do { \
+    assert(packet.profile.rapid[39] == 0x8f); \
+    assert(packet.profile.stroke_um == 3200); \
+    tuning_updates++; \
+} while (0)
 #define as_hall_config(e) ((const struct hall_config *)(e))
 #define as_hall_levels(e) ((const struct hall_levels *)(e))
 
@@ -77,12 +89,20 @@ int main(void) {
     report(NULL);
     assert(!sent);
 #if HALL_CENTRAL
+    tuning_bank.stroke_um = 3200;
+    tuning_bank.rapid[39] = 0x8f;
     bank[39].extra = 97;
     hall_stream(true, 30);
     assert(sync_work == K_NO_WAIT);
     now = 50;
     sync_config(NULL);
+    assert(tuning_updates == 1);
 #else
+    struct hall_tuning_update update = {.profile = HALL_TUNING_DEFAULT};
+    update.profile.rapid[39] = 0x8f;
+    update.profile.stroke_um = 3200;
+    receive_tuning(&update);
+    assert(tuning_bank.rapid[39] == 0x8f && tuning_bank.stroke_um == 3200);
     struct hall_config config = {.floor = 30, .remaining_ms = 10000};
     config.pairs[0] = (struct hall_pair){31,82,HALL_DECREASING};
     receive_config(&config);

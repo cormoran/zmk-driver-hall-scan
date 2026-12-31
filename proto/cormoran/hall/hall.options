@@ -1,3 +1,4 @@
 cormoran.hall.Snapshot.levels max_size:40
 cormoran.hall.Snapshot.sensors max_size:80
 cormoran.hall.SetCalibrationRequest.endpoints max_size:80
+cormoran.hall.Snapshot.filtered max_size:12

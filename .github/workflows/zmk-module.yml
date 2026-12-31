@@ -62,6 +62,7 @@ jobs:
           name: zmk-firmware
           path: |
             build/*/zephyr/zmk.uf2
+            LICENSES/zmk-feature-hall-effect.txt
       # Hardware-free Renode test (see README.md): boots the wired-split pair
       # built above and runs tests/renode/. This action does NOT build firmware
       # -- it only tests the ELFs given (`elf-path` = central, `peripheral-elf`

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <cormoran/hall/core.h>
 #include <cormoran/hall/diagnostics.h>
+#include <cormoran/hall/tuning.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -38,6 +39,15 @@ struct hall_config {
     struct hall_pair pairs[HALL_KEYS];
 };
 
+// A separate packet keeps both payloads within the 128-byte relay budget.
+struct hall_tuning_update {
+    uint8_t source;
+    struct hall_tuning profile;
+};
+_Static_assert(sizeof(struct hall_tuning_update) == 52, "Unexpected Hall tuning relay layout");
+ZMK_EVENT_DECLARE(hall_tuning_update);
+ZMK_EVENT_IMPL(hall_tuning_update);
+ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(hall_tuning_update, Ht1, source)
 ZMK_EVENT_DECLARE(hall_config);
 ZMK_EVENT_IMPL(hall_config);
 ZMK_EVENT_DECLARE(hall_levels);
@@ -46,6 +56,7 @@ ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(hall_config, Hc3, source)
 ZMK_RELAY_EVENT_PERIPHERAL_TO_CENTRAL(hall_levels, Hv1, source)
 #if HALL_PERIPHERAL
 ZMK_RELAY_EVENT_HANDLE(hall_config, Hc3, source)
+ZMK_RELAY_EVENT_HANDLE(hall_tuning_update, Ht1, source)
 #else
 ZMK_RELAY_EVENT_HANDLE(hall_levels, Hv1, source)
 #endif
@@ -172,6 +183,9 @@ static void sync_config(struct k_work *work) {
     config.remaining_ms = CLAMP(expires - now, 0, STREAM_LEASE_MS);
     k_spin_unlock(&lock, key);
     raise_hall_config(config);
+    struct hall_tuning_update tuning = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
+    hall_tuning_export(&tuning.profile);
+    raise_hall_tuning_update(tuning);
     // Resend the complete effective bank to recover from a missed edit or reconnect.
     k_work_schedule(&sync_work, K_SECONDS(2));
 }
@@ -206,6 +220,13 @@ void hall_sync(void) {}
 #endif
 
 #if HALL_PERIPHERAL
+static int receive_tuning(const zmk_event_t *eh) {
+    hall_tuning_import(&as_hall_tuning_update(eh)->profile);
+    return ZMK_EV_EVENT_HANDLED;
+}
+ZMK_LISTENER(hall_receive_tuning, receive_tuning);
+ZMK_SUBSCRIPTION(hall_receive_tuning, hall_tuning_update);
+
 static int receive_config(const zmk_event_t *eh) {
     const struct hall_config *ev = as_hall_config(eh);
     if (ev->floor > 100 || ev->remaining_ms > STREAM_LEASE_MS) {
@@ -226,8 +247,11 @@ static int receive_config(const zmk_event_t *eh) {
     hall_import(ev->pairs);
     if (changed) {
         struct hall_pair updated = hall_get(changed);
-        LOG_DBG("Hall key %u thresholds %u/%u polarity %u", changed, updated.primary, updated.extra,
-                updated.polarity);
+        struct hall_tuning tuning;
+        hall_tuning_read(&tuning);
+        uint8_t rapid = tuning.rapid[changed - HALL_KEYS - 1];
+        LOG_DBG("Hall key %u thresholds %u/%u polarity %u rapid %u/%u", changed, updated.primary,
+                updated.extra, updated.polarity, rapid >> 4, rapid & 15);
     }
     set_lease(ev->remaining_ms, ev->floor);
     return ZMK_EV_EVENT_HANDLED;

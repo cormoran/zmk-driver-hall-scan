@@ -56,6 +56,12 @@ int main(void){
     assert(m.axis[0]==800 && m.axis[1]==-800);
     motion_add(&m,HALL_Y_POS,50,16);
     assert(!m.axis[1]);
+    motion_add(&m,HALL_WHEEL_UP,90,1);
+    motion_add(&m,HALL_WHEEL_DOWN,20,1);
+    motion_add(&m,HALL_WHEEL_LEFT,75,2);
+    motion_add(&m,HALL_WHEEL_RIGHT,25,2);
+    motion_add(&m,8,75,2);
+    assert(m.axis[2]==70 && m.axis[3]==-100);
     int32_t remainder=0;
     assert(motion_tick(50,&remainder)==0 && motion_tick(50,&remainder)==1);
     assert(motion_tick(90,&remainder)==0 && motion_tick(-20,&remainder)==0);

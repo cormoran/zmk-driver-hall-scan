@@ -9,7 +9,7 @@ DT owns wiring, fallback endpoints and timing. The kscan driver normalizes
 either polarity, rejects clipped samples and narrow spans, and emits ordinary
 row 0 transitions only. Each switch has one standard ZMK position.
 Two state bits track the primary and optional extra action independently,
-with two percentage points of hysteresis. Faults release both actions.
+with configurable hysteresis (default two percentage points). Faults release both actions.
 The scanner maps the active transform's row 0 to Studio positions.
 
 C. Key 0 controls the global default (25%). Keys 1..40 are central and
@@ -92,7 +92,7 @@ key's released and bottom codes. The provisional 10/3 us timings are tunable.
 Hall Move resolves the originating switch from the active row-0 transform
 or the extra action's virtual Hall ID. Each output has an independent work
 timer, fractional remainders and a Zephyr input device. ZMK parameter
-metadata exports the device IDs and display names and four axis directions.
+metadata exports the device IDs and display names and eight pointer and wheel directions.
 A position release stops motion even if Studio has replaced its binding.
 Disabling the scanner clears all contacts and fractional motion so a layout
 change cannot carry movement into a new set of positions.
@@ -103,3 +103,28 @@ The peripheral samples only those positions, returns up to eight percentages
 and stops after 750 ms without renewal. The central rejects late generations
 and ignores readings older than 150 ms. This traffic is independent of Studio
 monitoring and requires no persistent motion settings.
+
+## Signal processing and interoperability
+
+Keep the existing 12-bit hardware frame and the standard ZMK keymap.
+Inspired by cr3eperall/zmk-feature-hall-effect (MIT), separate the signal
+path from bindings. Check rails before filtering. Use the original samples
+for calibration and diagnostics. Apply optional median and adaptive integer
+smoothing before normalization, then a monotone piecewise linear curve,
+then rescale between top and bottom dead zones. Use a common processed
+travel for pointer, streaming and primary/extra contacts. Rapid Trigger
+tracks peaks and troughs on the primary only, with separate sensitivities.
+Disable all outputs on faults and while the calibration gate is closed.
+
+GetTuning and SetTuning use the secured Hall RPC and a private pooled
+global record. Store only explicit per-key Rapid Trigger overrides. Relay
+a complete effective tuning bank on changes and periodic sync. Use a
+separate bounded relay event to fit existing split buffers. No new
+unbounded strings or arrays. Web exposes global tuning and per-key
+inheritance, and compares raw and filtered ADC in the existing monitor.
+Keep the physical stroke unspecified until the user supplies it. A
+micrometer readout is an estimate unless the response is measured.
+Optional vendor HE events use row/column codes and remaining height.
+An address-line ADC multiplexer is a separate backend. Idle polling is
+opt-in. Pointer output supports vertical and horizontal scrolling.
+Test the public native scanner, host math, split, RPC, and web paths.

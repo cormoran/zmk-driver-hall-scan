@@ -74,6 +74,8 @@ message Request {
         SaveCalibrationRequest save_calibration = 14;
         CancelCalibrationRequest cancel_calibration = 15;
         SetCalibrationRequest set_calibration = 16;
+        GetTuningRequest get_tuning = 17;
+        SetTuningRequest set_tuning = 18;
     }
 }
 
@@ -114,6 +116,8 @@ message Response {
         SaveCalibrationResponse save_calibration = 14;
         CancelCalibrationResponse cancel_calibration = 15;
         SetCalibrationResponse set_calibration = 16;
+        GetTuningResponse get_tuning = 17;
+        SetTuningResponse set_tuning = 18;
         ErrorResponse error = 11;
     }
 }
@@ -132,4 +136,33 @@ message Snapshot {
     uint32 min_span = 10;
     fixed32 token = 11;
     uint32 pending_key = 12; // First key missing a saved profile or stable zero.
+    bytes filtered = 13;     // Optional little-endian 12-bit ADC samples, two bytes per sensor.
+}
+
+// Percent of travel, except for the physical stroke and filter preset.
+message Tuning {
+    uint32 filter = 1;     // 0 off, 1 median, 2 median + light EMA, 3 stronger EMA
+    uint32 stroke_um = 2;  // 0 unspecified, otherwise 1000..10000
+    uint32 top = 3;        // 0..30
+    uint32 bottom = 4;     // 0..30
+    uint32 hysteresis = 5; // 1..10, limited below each contact threshold
+    uint32 curve25 = 6;    // travel at 25, 50 and 75% normalized ADC
+    uint32 curve50 = 7;
+    uint32 curve75 = 8;
+    uint32 press = 9; // Rapid Trigger re-press and release, both 0 or both 1..15
+    uint32 release = 10;
+}
+message GetTuningRequest { uint32 key = 1; }
+message GetTuningResponse {
+    Tuning tuning = 1; // Effective, including global fields
+    bool overridden = 2;
+}
+message SetTuningRequest {
+    uint32 key = 1;
+    Tuning tuning =
+        2; // Key 0 updates all fields. Other keys only update press/release. Omit to inherit.
+}
+message SetTuningResponse {
+    Tuning tuning = 1;
+    bool overridden = 2;
 }

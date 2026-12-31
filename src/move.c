@@ -96,7 +96,7 @@ struct output {
     const struct device *dev;
     struct motion remainder;
     uint16_t period;
-    uint8_t step;
+    uint8_t step, wheel_step;
 };
 struct contact {
     struct output *output;
@@ -161,17 +161,22 @@ static void tick(struct k_work *work) {
         else
 #endif
             level = hall_travel(key->position);
-        motion_add(&motion, key->direction, level, out->step);
+        motion_add(&motion, key->direction, level,
+                   key->direction >= HALL_WHEEL_UP ? out->wheel_step : out->step);
     }
-    int x = motion_tick(motion.axis[0], &out->remainder.axis[0]);
-    int y = motion_tick(motion.axis[1], &out->remainder.axis[1]);
+    static const uint16_t codes[] = {INPUT_REL_X, INPUT_REL_Y, INPUT_REL_WHEEL, INPUT_REL_HWHEEL};
+    int last = -1;
+    for (int i = 0; i < ARRAY_SIZE(codes); i++) {
+        motion.axis[i] = motion_tick(motion.axis[i], &out->remainder.axis[i]);
+        if (motion.axis[i])
+            last = i;
+    }
     if (active)
         k_work_schedule(&out->timer, K_MSEC(out->period));
     k_mutex_unlock(&guard);
-    if (x)
-        input_report_rel(out->dev, INPUT_REL_X, x, !y, K_NO_WAIT);
-    if (y)
-        input_report_rel(out->dev, INPUT_REL_Y, y, true, K_NO_WAIT);
+    for (int i = 0; i <= last; i++)
+        if (motion.axis[i])
+            input_report_rel(out->dev, codes[i], motion.axis[i], i == last, K_NO_WAIT);
 }
 
 static int init(const struct device *dev) {
@@ -183,8 +188,10 @@ static int init(const struct device *dev) {
 #define OUTPUT(node)                                                                               \
     BUILD_ASSERT(DT_PROP(node, interval_ms) > 0 && DT_PROP(node, interval_ms) <= 1000);            \
     BUILD_ASSERT(DT_PROP(node, max_step) > 0 && DT_PROP(node, max_step) <= 127);                   \
+    BUILD_ASSERT(DT_PROP(node, max_wheel_step) > 0 && DT_PROP(node, max_wheel_step) <= 127);       \
     BUILD_ASSERT(DT_PROP(node, device_id) <= 65535);                                               \
     static struct output DT_CAT(out_, node) = {.period = DT_PROP(node, interval_ms),               \
+                                               .wheel_step = DT_PROP(node, max_wheel_step),        \
                                                .step = DT_PROP(node, max_step)};                   \
     DEVICE_DT_DEFINE(node, init, NULL, &DT_CAT(out_, node), NULL, POST_KERNEL,                     \
                      CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, NULL);
@@ -235,7 +242,7 @@ static void drop(int i) {
 
 static int press(struct zmk_behavior_binding *binding, struct zmk_behavior_binding_event event) {
     struct output *out = lookup(binding->param1);
-    if (!out || binding->param2 > HALL_Y_NEG)
+    if (!out || binding->param2 > HALL_WHEEL_LEFT)
         return -EINVAL;
     bool remote = origin(event) != ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL;
     if (remote && !RELAY)
@@ -310,8 +317,14 @@ void hall_motion_reset(void) {
 static const struct behavior_parameter_value_metadata targets[] = {
     DT_FOREACH_STATUS_OKAY(cormoran_hall_input, TARGET)};
 static const struct behavior_parameter_value_metadata directions[] = {
-    OPTION(HALL_X_POS, "+X"), OPTION(HALL_X_NEG, "-X"), OPTION(HALL_Y_POS, "+Y"),
-    OPTION(HALL_Y_NEG, "-Y")};
+    OPTION(HALL_X_POS, "+X"),
+    OPTION(HALL_X_NEG, "-X"),
+    OPTION(HALL_Y_POS, "+Y"),
+    OPTION(HALL_Y_NEG, "-Y"),
+    OPTION(HALL_WHEEL_UP, "Wheel Up"),
+    OPTION(HALL_WHEEL_DOWN, "Wheel Down"),
+    OPTION(HALL_WHEEL_RIGHT, "Wheel Right"),
+    OPTION(HALL_WHEEL_LEFT, "Wheel Left")};
 static const struct behavior_parameter_metadata_set set = {.param1_values = targets,
                                                            .param1_values_len = ARRAY_SIZE(targets),
                                                            .param2_values = directions,

@@ -1,4 +1,4 @@
-description: Relative two-axis input device driven by Hall switch travel
+description: Relative pointer and wheel input device driven by Hall switch travel
 compatible: "cormoran,hall-input"
 include: base.yaml
 properties:
@@ -18,3 +18,7 @@ properties:
     type: int
     default: 16
     description: Relative counts per interval at full travel for one key
+  max-wheel-step:
+    type: int
+    default: 1
+    description: Scroll counts per interval at full travel for one key

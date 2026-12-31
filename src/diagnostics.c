@@ -28,9 +28,9 @@ ZMK_EVENT_IMPL(hall_control);
 ZMK_EVENT_DECLARE(hall_page);
 ZMK_EVENT_IMPL(hall_page);
 ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(hall_control, Hd2, source)
-ZMK_RELAY_EVENT_PERIPHERAL_TO_CENTRAL(hall_page, Hp2, source)
+ZMK_RELAY_EVENT_PERIPHERAL_TO_CENTRAL(hall_page, Hp3, source)
 #if CENTRAL
-ZMK_RELAY_EVENT_HANDLE(hall_page, Hp2, source)
+ZMK_RELAY_EVENT_HANDLE(hall_page, Hp3, source)
 #else
 ZMK_RELAY_EVENT_HANDLE(hall_edit, He1, source)
 ZMK_RELAY_EVENT_HANDLE(hall_control, Hd2, source)
@@ -55,6 +55,7 @@ static void publish(struct k_work *work) {
             for (int i = 0; i < page.size; i++) {
                 struct hall_record *record = &page.records[i];
                 *record = (struct hall_record){.position = record->position, .level = 255};
+                page.filtered[i] = 0;
             }
         }
 #if RELAY && !CENTRAL

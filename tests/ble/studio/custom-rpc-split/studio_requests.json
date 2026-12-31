@@ -10,6 +10,23 @@
         "subsystemIndex": 0,
         "payload": {
           "$type": "cormoran.hall.Request",
+          "setTuning": {
+            "key": 41,
+            "tuning": {
+              "press": 2,
+              "release": 5
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "custom": {
+      "call": {
+        "subsystemIndex": 0,
+        "payload": {
+          "$type": "cormoran.hall.Request",
           "diagnostics": {
             "enabled": true
           }

@@ -12,7 +12,12 @@ import {
 import { call_rpc } from "@zmkfirmware/zmk-studio-ts-client";
 import { LockState } from "@zmkfirmware/zmk-studio-ts-client/core";
 import { Panel } from "../src/App";
-import { Request, Response, Snapshot } from "../src/proto/cormoran/hall/hall";
+import {
+  Request,
+  Response,
+  Snapshot,
+  Tuning,
+} from "../src/proto/cormoran/hall/hall";
 
 jest.mock("@zmkfirmware/zmk-studio-ts-client", () => ({
   create_rpc_connection: jest.fn(),
@@ -31,6 +36,13 @@ function setup(
   const find = app.findSubsystem;
   app.findSubsystem = (id) => ({ ...find(id)! });
   const requests: NonNullable<Request["requestType"]>[] = [];
+  let profile = Tuning.create({
+    hysteresis: 2,
+    curve25: 25,
+    curve50: 50,
+    curve75: 75,
+  });
+  const overrides = new Map<number, Partial<Tuning>>();
   (call_rpc as jest.Mock).mockImplementation(async (_, req) => {
     if (req.keymap) {
       if (!layout) return {};
@@ -92,6 +104,10 @@ function setup(
                       param2: [
                         { constant: 0, name: "+X" },
                         { constant: 3, name: "-Y" },
+                        { constant: 4, name: "Wheel Up" },
+                        { constant: 5, name: "Wheel Down" },
+                        { constant: 6, name: "Wheel Right" },
+                        { constant: 7, name: "Wheel Left" },
                       ],
                     },
                   ],
@@ -112,6 +128,29 @@ function setup(
       };
     const request = Request.decode(req.custom.call.payload).requestType!;
     requests.push(request);
+    if (request.$case === "getTuning" || request.$case === "setTuning") {
+      const { key } = request.value;
+      if (request.$case === "setTuning") {
+        const { tuning } = request.value;
+        if (!tuning) overrides.delete(key);
+        else if (!key) profile = tuning;
+        else
+          overrides.set(key, { press: tuning.press, release: tuning.release });
+      }
+      const value = {
+        overridden: overrides.has(key),
+        tuning: { ...profile, ...overrides.get(key) },
+      };
+      return {
+        custom: {
+          call: {
+            payload: Response.encode(
+              override ?? { responseType: { $case: request.$case, value } }
+            ).finish(),
+          },
+        },
+      };
+    }
     const response: Response =
       request.$case !== "get" &&
       request.$case !== "set" &&
@@ -363,6 +402,10 @@ it("maps the peripheral through Studio and displays live depth and calibration",
   send({ firstKey: 41, count: 1, sensors, pendingKey: 41 });
   expect(screen.getByText(/キー 41 未校正/)).toBeVisible();
   expect(screen.getAllByText("1500").length).toBeGreaterThan(0);
+  send({ firstKey: 41, count: 1, sensors, filtered: Uint8Array.of(195, 5) });
+  expect(screen.getByText("1475")).toBeVisible();
+  send({ firstKey: 41, count: 1, sensors, filtered: Uint8Array.of(1) });
+  expect(screen.queryByText("1475")).toBeNull();
   send({ firstKey: 41, count: 1, sensors, target: 41, result: -11 });
   expect(screen.getByText(/キー 41 の離鍵値が安定しません/)).toBeVisible();
   send({ firstKey: 41, count: 1, sensors, target: 41, result: -34 });
@@ -435,6 +478,7 @@ it("selects non-contiguous Hall input IDs and directions from Studio metadata", 
     name: "出力デバイス",
   }) as HTMLSelectElement;
   expect(target.value).toBe("3");
+  expect(screen.getByRole("option", { name: "スクロール ←" })).toHaveValue("7");
   expect(target.options[1].text).toBe("Fine");
   fireEvent.change(target, { target: { value: "9" } });
   fireEvent.change(screen.getByRole("combobox", { name: "方向" }), {
@@ -561,4 +605,74 @@ it("keeps stored and compensated readings separate and waits for the correct hal
   expect(screen.getByText("保存結果を待っています")).toBeVisible();
   send(41, req.value.token);
   expect(await screen.findByText("校正値を保存しました")).toBeVisible();
+});
+
+it("loads once on expansion and validates travel, curve and independent Rapid Trigger overrides", async () => {
+  const { requests } = setup();
+  await screen.findByText("25%");
+  const readCount = () =>
+    requests.filter((r) => r.$case === "getTuning").length;
+  expect(readCount()).toBe(0);
+  fireEvent.click(
+    screen.getByRole("button", { name: /入力補正・ラピッドトリガー/ })
+  );
+  await screen.findByLabelText("ノイズフィルター");
+  const change = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const apply = screen.getByText("入力補正を反映");
+  change("総ストローク（µm）", "600");
+  expect(apply).toBeDisabled();
+  change("総ストローク（µm）", "4000");
+  change("ADC 50% 時", "25");
+  expect(apply).toBeDisabled();
+  fireEvent.click(screen.getByText("直線に戻す"));
+  change("ADC 50% 時", "55");
+  change("ノイズフィルター", "3");
+  change("離鍵側の無効域", "5");
+  change("底打ち側の無効域", "10");
+  change("ヒステリシス", "4");
+  const rt = "ラピッドトリガーを有効にする";
+  fireEvent.click(screen.getByLabelText(rt));
+  change("再入力に必要な押し込み量", "8");
+  change("解除に必要な戻り量", "11");
+  expect(screen.getByText("8% ≈ 0.27 mm")).toBeVisible();
+  fireEvent.click(apply);
+  await screen.findByText("入力補正を反映しました");
+  expect(readCount()).toBe(1);
+  expect(requests.at(-1)).toMatchObject({
+    $case: "setTuning",
+    value: {
+      key: 0,
+      tuning: {
+        filter: 3,
+        strokeUm: 4000,
+        curve50: 55,
+        top: 5,
+        bottom: 10,
+        hysteresis: 4,
+        press: 8,
+        release: 11,
+      },
+    },
+  });
+  change("設定対象", "41");
+  const override = "キー 41 だけ上書きする";
+  await screen.findByLabelText(override);
+  expect(screen.getByLabelText(rt)).toBeChecked();
+  expect(screen.getByLabelText(rt)).toBeDisabled();
+  fireEvent.click(screen.getByLabelText(override));
+  fireEvent.click(screen.getByLabelText(rt));
+  const save = screen.getByText("ラピッドトリガーを反映");
+  fireEvent.click(save);
+  await screen.findByText("キー 41 のラピッドトリガーを設定しました");
+  const lastSet = () => requests.filter((r) => r.$case === "setTuning").at(-1);
+  expect(lastSet()).toMatchObject({
+    value: { key: 41, tuning: { press: 0, release: 0 } },
+  });
+  fireEvent.click(screen.getByLabelText(override));
+  fireEvent.click(save);
+  await screen.findByText("キー 41 のラピッドトリガーを共通設定に戻しました");
+  expect(lastSet()).toMatchObject({ value: { key: 41, tuning: undefined } });
+  expect(screen.getByLabelText(rt)).toBeChecked();
+  expect(readCount()).toBe(2);
 });

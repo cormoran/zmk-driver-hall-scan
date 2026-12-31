@@ -75,6 +75,54 @@ one sensor on ADC A. Set the corresponding bit in `second-mask` when
 the same output also selects a sensor on ADC B. Columns follow increasing
 slot order, A before B, skipping unused inputs.
 
+For continuously powered sensors behind an analog switch, use the
+[ADC multiplexer example](tests/zmk-config/snippets/hall-mux/hall.overlay).
+List 1–8 address GPIOs least significant bit first. Set
+`address-to-read-delay` in microseconds. Each child describes one 12-bit
+single-ended ADC input and an inclusive address range. Columns follow
+ascending addresses, then child order, skipping children outside their range.
+
+On the scanner, `wait-period-press` overrides `poll-ms`. Set
+`wait-period-idle` to increase the delay between frames after one second
+at rest. Longer idle intervals increase the first press latency.
+
+## Tune travel and Rapid Trigger
+
+Start with calibration. In Hall Studio, compare raw and filtered ADC while
+the key rests, then while pressing it slowly. Calibration always uses raw
+samples. A rail reading resets the filter and releases the key.
+
+1. Choose a filter. Mode 0 passes samples through (module default), 1
+   takes the median of three, and 2 or 3 adds exponential smoothing with
+   weights of 1/2 or 1/4 for new samples. A median change of at least 64
+   counts from the smoothed value bypasses smoothing. Set the build
+   default with `CONFIG_ZMK_HALL_FILTER_DEFAULT`.
+2. If measured travel is nonlinear, enter the actual travel percentages
+   at 25%, 50% and 75% of the calibrated ADC span. Use increasing values
+   from 1 to 99. The default curve is linear. Top and bottom dead zones
+   each accept 0–30%. The remaining travel is rescaled to 0–100%.
+3. Enable Rapid Trigger globally or on individual keys. The first press
+   uses the primary threshold. Retracting by the release distance from
+   the deepest point releases the key. Pressing again by the press
+   distance from the shallowest point reactivates it. Returning to zero
+   resets the cycle. Each distance accepts 1–15 percentage points.
+   Set both to zero to disable it. Extra bindings retain fixed thresholds.
+
+`GetTuning` and `SetTuning` use key 0 for the full global profile. For a
+specific key, supply only the two Rapid Trigger distances or omit the
+tuning message to restore inheritance. Threshold overrides are independent.
+Budget 10 additional pool bytes for a custom profile and 2 per explicit
+key override, including an explicit disable. Inherited keys cost nothing.
+
+For local Zephyr input consumers, enable `CONFIG_ZMK_HALL_HE_EVENTS=y`
+and set `switch-height` on the scanner in micrometers. A nonzero Studio
+stroke (1000–10000 µm) overrides the device value. Without a stroke,
+physical height is unknown. [HE events](include/cormoran/hall/he.h)
+use vendor type `INPUT_EV_VENDOR_START + 0`, row 0 and the local sensor
+column encoded as `(row << 8) | col`. The value is estimated remaining
+height in µm before dead zones, from full stroke at rest to zero at bottom.
+These change events stay on the scanning half.
+
 ## Assign behaviors
 
 Map row 0 once per switch. The column is the local sensor index. Bind the
@@ -126,6 +174,12 @@ action in the web editor. The first parameter selects a unique device ID
 | `HALL_X_NEG` | 1 | Left |
 | `HALL_Y_POS` | 2 | Down |
 | `HALL_Y_NEG` | 3 | Up |
+| `HALL_WHEEL_UP` | 4 | Scroll up |
+| `HALL_WHEEL_DOWN` | 5 | Scroll down |
+| `HALL_WHEEL_RIGHT` | 6 | Scroll right |
+| `HALL_WHEEL_LEFT` | 7 | Scroll left |
+
+Wheel directions use `max-wheel-step` (default 1) for full travel.
 
 Each device has its own `interval-ms` (1–1000 ms) and `max-step` (1–127
 relative counts at full travel, default 16). While held, a switch contributes
@@ -251,8 +305,9 @@ Edge. **USB で接続** selects WebUSB on Android Chrome and prefers Web Serial
 on desktop. Both use the existing Studio USB serial interface.
 
 The default primary threshold is 25%. Each threshold accepts 3–100%.
-The extra threshold must differ from the effective primary threshold. Each
-action releases below its own threshold minus two percentage points.
+The extra threshold must differ from the effective primary threshold. Fixed
+actions release below their threshold minus the configured hysteresis
+(1–10 percentage points, default 2). Zero travel always releases.
 
 Hall Studio enables the custom-settings dependency. It stores only configured
 keys in a shared pool. A primary or polarity override (or both) uses 2 bytes. An extra binding uses
@@ -289,3 +344,14 @@ west zmk-web-e2e --elf build/web_e2e/zephyr/zmk.elf -- npm --prefix web run e2e
 
 Test firmware includes placeholder calibration and test-specific bindings.
 Use your own shield, keymap and split transport settings on hardware.
+
+## Acknowledgments and licensing
+
+Thank you to **cr3eperall** for
+[zmk-feature-hall-effect](https://github.com/cr3eperall/zmk-feature-hall-effect/tree/5ecb1253dc44dcf254bb6707093ebb24f1c6da24).
+Its signal processing, adjustable actuation, Rapid Trigger, mouse forwarding,
+and multiplexer design informed this module. The optional HE output follows
+its vendor event type, row/column encoding and height convention.
+Copyright (c) 2025 cr3eperall. The [original MIT license and copyright
+notice](LICENSES/zmk-feature-hall-effect.txt) are included with this module.
+Hall Scan is distributed under the [MIT license](LICENSE).

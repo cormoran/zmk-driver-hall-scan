@@ -3,6 +3,13 @@ import {
   type RpcConnection,
 } from "@zmkfirmware/zmk-studio-ts-client";
 
+const wheelLabels = new Map([
+  [4, "スクロール ↑"],
+  [5, "スクロール ↓"],
+  [6, "スクロール →"],
+  [7, "スクロール ←"],
+]);
+
 type Choice = { value: number; label: string };
 function choices(values?: { constant?: number; name: string }[]): Choice[] {
   if (!values?.every((v) => v.constant !== undefined)) return [];
@@ -54,11 +61,16 @@ async function fetchBehavior(
   if (!detail) return undefined;
   const parameters =
     detail.metadata.length === 1 ? detail.metadata[0] : undefined;
+  const param2 = choices(parameters?.param2);
+  if (detail.displayName === "Hall Move") {
+    for (const direction of param2)
+      direction.label = wheelLabels.get(direction.value) ?? direction.label;
+  }
   return {
     id,
     name: detail.displayName || "#" + id,
     param1: choices(parameters?.param1),
-    param2: choices(parameters?.param2),
+    param2,
     keyboard: detail.metadata.some((m) => m.param1.some((p) => p.hidUsage)),
   };
 }

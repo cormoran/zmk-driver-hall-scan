@@ -62,3 +62,8 @@ include:
     shield: tester_xiao
     snippet: hall-chain
     cmake-args: -DCONFIG_ZMK_HALL=y
+
+  - artifact: hall_mux_nrf
+    board: xiao_ble//zmk
+    shield: tester_xiao
+    snippet: hall-mux

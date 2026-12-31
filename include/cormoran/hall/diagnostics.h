@@ -24,6 +24,7 @@ struct hall_page {
     uint16_t min_span;
     uint32_t token;
     struct hall_record records[6];
+    uint16_t filtered[6];
 };
 int hall_command(enum hall_action action, uint32_t first, bool enabled);
 void hall_send_page(const struct hall_page *page);
