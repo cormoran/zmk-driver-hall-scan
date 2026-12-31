@@ -35,11 +35,11 @@ static void test_release_noise(void) {
     for (int mode = 0; mode < 5; mode++) {
         begin_window(&c, RELEASE, 0);
         for (int t = 0; t <= 500; t += 5) {
-            samples[29] = mode == 0   ? 2000 + t / 10
+            samples[29] = mode == 0   ? 2000 + t / 2
                           : mode == 1 ? 2000 + (t % 2 ? 90 : -90)
                           : mode == 2 ? (t == 80 ? 4095 : 2000)
                           : mode == 3 ? (t == 80 ? 0 : 2000)
-                                      : 2000 + (t >= 400 ? 32 : 0);
+                                      : 2000 + (t >= 400 ? 50 : 0);
             assert(calibrate(&c, samples, stages, t) == (t < 500 || mode == 4));
         }
         if (mode == 4) {
@@ -50,7 +50,36 @@ static void test_release_noise(void) {
     }
 }
 
+static void test_release_spread(void) {
+    // Isolate the block-mean limit from the independent stroke guard.
+    struct calibration c = {.count = 2, .span = 512, .live = {{1000, 3000}, {3000, 1000}}};
+    uint8_t stages[] = {0, 0};
+    uint16_t samples[] = {1000, 3000};
+    for (int phase = STARTUP; phase <= RELEASE; phase++) {
+        for (int spread = 256; spread <= 257; spread++) {
+            begin_window(&c, phase, 0);
+            for (int t = 0; t <= 500; t += 5) {
+                samples[1] = t < 400 ? 3000 : 3000 - spread;
+                bool ok = calibrate(&c, samples, stages, t);
+                assert(ok == (phase == STARTUP || t < 500 || spread == 256));
+            }
+            if (phase == STARTUP)
+                assert(c.zeroed[0] && c.zeroed[1] == (spread == 256));
+            else
+                assert(spread == 256 ? c.phase == CAPTURE : c.phase == IDLE && c.failed == 2);
+        }
+    }
+    c.target = 1;
+    begin_window(&c, RELEASE, 0);
+    for (int t = 0; t <= 500; t += 5) {
+        samples[0] = t < 400 ? 1000 : 1256;
+        assert(calibrate(&c, samples, stages, t));
+    }
+    assert(c.phase == CAPTURE && c.draft[0].up == 1051);
+}
+
 int main(void) {
+    test_release_spread();
     test_release_noise();
     assert(sizeof(struct hall_codes) == 2 && profile_size(40) == 82);
     for (int x = 1; x < 4095; x++) {

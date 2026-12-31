@@ -8,7 +8,7 @@ enum hall_phase { IDLE, STARTUP, RELEASE, CAPTURE };
 struct endpoints {
     uint16_t up, down;
 };
-enum { RELEASE_BLOCKS = 5, BLOCK_MS = 100 };
+enum { RELEASE_BLOCKS = 5, BLOCK_MS = 100, MAX_RELEASE_SPREAD = 256 };
 struct measurement {
     uint32_t sums[RELEASE_BLOCKS];
     uint16_t low, high, next_low, next_high;
@@ -157,7 +157,8 @@ static inline int release_zero(const struct calibration *c, const struct measure
             high = mean;
     }
     int zero = (total + RELEASE_BLOCKS / 2) / RELEASE_BLOCKS;
-    if (high - low > 32 || zero - m->next_low >= c->span || m->next_high - zero >= c->span)
+    if (high - low > MAX_RELEASE_SPREAD || zero - m->next_low >= c->span ||
+        m->next_high - zero >= c->span)
         return 0;
     return zero;
 }

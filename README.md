@@ -197,8 +197,10 @@ profile.
 2. With all keys released, select **校正開始** for one half. Wait for the
    500 ms release measurement to finish. Magnetic key events on that half
    pause during calibration. The firmware compares five 100 ms averages,
-   so an isolated spike or small fluctuations do not invalidate a whole
-   half. If the app reports an unstable release, check the indicated key
+   allowing a spread of up to 256 ADC counts at startup and during
+   calibration. Repeated excursions from the release point by the configured
+   minimum travel span still count as movement, even within that spread.
+   If the app reports an unstable release, check the indicated key
    with all switches released. A reading of 0 or 4095 indicates clipping
    or an ADC fault. Check wiring and settling time before retrying.
 3. Press every switch on that half fully, one at a time. A green key means

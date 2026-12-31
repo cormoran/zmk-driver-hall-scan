@@ -73,7 +73,7 @@ for completion. Each MCU validates a complete draft before writing a single
 versioned settings record. Startup and manual release measurements use five consecutive
 100 ms averages. Each block needs a sample. Omit the window's highest
 and lowest samples from blocks with at least five readings. The averages
-must agree within 32 ADC counts. Their rounded mean is the release value.
+must agree within 256 ADC counts. Their rounded mean is the release value.
 Reject any rail sample and repeated excursions of at least the minimum
 travel span from zero in either direction. On manual release failure,
 idle snapshots identify the first affected key in target and return
