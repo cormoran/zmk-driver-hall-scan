@@ -17,7 +17,7 @@
 
 &kscan {
     events = <
-        ZMK_MOCK_PRESS(0,0,900)
+        ZMK_MOCK_PRESS(0,0,1700)
         ZMK_MOCK_RELEASE(0,0,10)
     >;
 };

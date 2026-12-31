@@ -21,13 +21,15 @@ struct calibration {
     uint16_t span;
     uint8_t count;
     uint8_t target; // Local column plus one, or zero for all.
-    bool saved[HALL_KEYS];
+    bool saved[HALL_KEYS], zeroed[HALL_KEYS];
     uint8_t polarity[HALL_KEYS];
 };
 
 static inline void begin_window(struct calibration *c, enum hall_phase phase, uint32_t now) {
     if (phase == STARTUP || phase == IDLE)
         c->target = 0;
+    if (phase == STARTUP)
+        memset(c->zeroed, 0, sizeof(c->zeroed));
     c->phase = phase;
     c->started = now;
     c->frames = 0;
@@ -67,10 +69,42 @@ static inline bool ready_to_save(const struct calibration *c) {
     return true;
 }
 
-// Return false on an unstable manual release. Startup can fall back per key.
+// A missing profile and an unstable zero are separate conditions. Report
+// the first affected switch so diagnostics remain useful while muted.
+static inline int pending_key(const struct calibration *c, bool require_saved) {
+    for (int i = 0; i < c->count; i++)
+        if (!c->zeroed[i] || (require_saved && !c->saved[i]))
+            return i + 1;
+    return 0;
+}
+
+struct hall_gate {
+    bool enabled, timing;
+    uint32_t since;
+};
+
+// Never deliver the tail of a stroke held across a save or monitor exit.
+static inline void gate_update(struct hall_gate *g, bool allowed, bool released, uint32_t now) {
+    if (!allowed) {
+        *g = (struct hall_gate){0};
+    } else if (!g->enabled) {
+        if (!released) {
+            g->timing = false;
+        } else if (!g->timing) {
+            g->since = now;
+            g->timing = true;
+        } else if (now - g->since >= 100) {
+            g->enabled = true;
+        }
+    }
+}
+
+// Retry failed startup measurements in the background so manual calibration
+// remains available even when one channel never settles.
 static inline bool calibrate(struct calibration *c, const uint16_t *samples, const uint8_t *stages,
                              uint32_t now) {
-    bool window = c->phase == STARTUP || c->phase == RELEASE;
+    bool retry = c->phase == IDLE && pending_key(c, false);
+    bool window = retry || c->phase == STARTUP || c->phase == RELEASE;
     bool finish = window && now - c->started >= 500;
     bool ok = true;
     for (int i = 0; i < c->count; i++) {
@@ -79,7 +113,7 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
         struct measurement *m = &c->keys[i];
         struct endpoints *live = &c->live[i], *draft = &c->draft[i];
         int x = samples[i], span = abs(live->down - live->up);
-        if (window) {
+        if (window && (!retry || !c->zeroed[i])) {
             if (!c->frames || x < m->low)
                 m->low = x;
             if (x > m->high)
@@ -89,10 +123,16 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
                 continue;
             int up = m->sum / (c->frames + 1);
             bool stable = c->frames >= 4 && m->low > 0 && m->high < 4095 && m->high - m->low <= 32;
-            if (c->phase == STARTUP) {
-                if (stable && (!c->saved[i] || abs(up - live->up) * 20 <= span) &&
-                    valid_range((struct endpoints){up, live->down}, c->span))
+            if (c->phase == STARTUP || retry) {
+                // Never reverse a saved direction by mistaking a held key
+                // near or beyond its bottom endpoint for a released switch.
+                bool same_direction = (live->down > live->up) == (live->down > up);
+                if (stable && (!c->saved[i] || same_direction) &&
+                    valid_range((struct endpoints){up, live->down}, c->span)) {
                     live->up = up;
+                    c->zeroed[i] = true;
+                }
+                *m = (struct measurement){0};
             } else {
                 ok &= stable;
                 draft->up = up;
@@ -127,6 +167,8 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
     if (window)
         c->frames++;
     if (finish) {
+        c->frames = 0;
+        c->started = now;
         c->phase = c->phase == RELEASE && ok ? CAPTURE : IDLE;
         if (c->phase == IDLE)
             c->target = 0;

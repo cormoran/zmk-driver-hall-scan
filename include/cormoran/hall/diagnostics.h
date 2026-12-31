@@ -16,7 +16,9 @@ struct hall_record {
     uint8_t position, saved, level, fault, stored_up, stored_down;
 };
 struct hall_page {
-    uint8_t source, first, count, phase, layout, saved, size;
+    uint8_t source, first, count, phase, layout;
+    uint8_t saved : 1, pending_key : 7;
+    uint8_t size;
     uint8_t target;
     int16_t result;
     uint16_t min_span;
@@ -26,4 +28,5 @@ struct hall_page {
 int hall_command(enum hall_action action, uint32_t first, bool enabled);
 void hall_send_page(const struct hall_page *page);
 int hall_local_action(enum hall_action action, uint8_t key, uint8_t layout);
+bool hall_adc_monitoring(void);
 bool hall_read_page(struct hall_page *page);

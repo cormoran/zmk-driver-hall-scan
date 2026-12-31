@@ -42,6 +42,7 @@ static atomic_t deadline, positions_only;
 static bool watching(void) {
     return (int32_t)((uint32_t)atomic_get(&deadline) - k_uptime_get_32()) > 0;
 }
+bool hall_adc_monitoring(void) { return watching() && !atomic_get(&positions_only); }
 static void publish(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(pages, publish);
 static void publish(struct k_work *work) {

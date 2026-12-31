@@ -131,4 +131,5 @@ message Snapshot {
     uint32 target = 9; // Global key ID during a single-key measurement.
     uint32 min_span = 10;
     fixed32 token = 11;
+    uint32 pending_key = 12; // First key missing a saved profile or stable zero.
 }

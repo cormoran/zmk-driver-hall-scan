@@ -344,9 +344,10 @@ it("maps the peripheral through Studio and displays live depth and calibration",
       })
     );
   const sensors = Uint8Array.from([
-    0xdc, 5, 232, 3, 184, 11, 0, 1, 25, 0, 0, 0,
+    0xdc, 5, 232, 3, 184, 11, 0, 0, 25, 0, 0, 0,
   ]);
-  send({ firstKey: 41, count: 1, sensors });
+  send({ firstKey: 41, count: 1, sensors, pendingKey: 41 });
+  expect(screen.getByText(/磁気入力を停止/)).toBeVisible();
   const key = screen.getByRole("button", { name: "キー 41 A" });
   expect(key).toHaveAttribute(
     "transform",
@@ -359,7 +360,8 @@ it("maps the peripheral through Studio and displays live depth and calibration",
   send({ firstKey: 41, levels: Uint8Array.from([62]) });
   expect(key.querySelector("[data-level]")).toHaveAttribute("data-level", "62");
   fireEvent.click(screen.getByText("生 ADC・校正"));
-  send({ firstKey: 41, count: 1, sensors });
+  send({ firstKey: 41, count: 1, sensors, pendingKey: 41 });
+  expect(screen.getByText(/キー 41 未校正/)).toBeVisible();
   expect(screen.getAllByText("1500").length).toBeGreaterThan(0);
   fireEvent.click(screen.getByText("校正開始"));
   await waitFor(() =>

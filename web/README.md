@@ -57,6 +57,13 @@ the last renewal.
 
 ## Edit and back up calibration
 
+The live ADC panel mutes magnetic key and pointer output during its
+diagnostics lease. Position discovery and the normal travel stream do not
+mute input. If the browser disconnects, the lease expires within ten seconds.
+When the panel reports a pending key, check its saved endpoints and release
+the switch for a stable zero. Complete the profile for each half, close the
+panel and release all keys for at least 100 ms.
+
 With **生 ADC・校正** open, select a key. Compare **保存値** (stored) with
 **適用中** (currently applied, including polarity and drift). Type released
 and bottom readings or copy the latest raw reading while holding the switch

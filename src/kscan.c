@@ -32,6 +32,8 @@ static K_THREAD_STACK_DEFINE(stack, 2048);
 #define PERIPHERAL (IS_ENABLED(CONFIG_ZMK_SPLIT) && !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL))
 static struct hall_profile profiles[MAX(1, DT_NUM_INST_STATUS_OKAY(zmk_physical_layout))];
 static struct calibration cal;
+static struct hall_gate gate;
+#define REQUIRE_SAVED IS_ENABLED(CONFIG_ZMK_HALL_REQUIRE_CALIBRATION)
 static uint16_t samples[HALL_KEYS];
 static uint8_t layout, cursor;
 static int result;
@@ -69,6 +71,7 @@ static void apply_key(const struct scanner_config *cfg, int i) {
     else
         cal.live[i] = decode_codes(cfg->defaults);
     cal.keys[i].quiet = 0;
+    cal.zeroed[i] = cal.saved[i];
 }
 
 static void select_profile(const struct scanner_config *cfg, uint8_t count, uint32_t now) {
@@ -104,6 +107,7 @@ static int commit_range(int offset, const uint8_t *bytes, int size) {
         return rc;
 #endif
     profiles[layout] = record;
+    gate = (struct hall_gate){0};
     for (int i = offset; i < offset + size / 2; i++)
         apply_key(active_scanner->config, i);
     cursor = offset;
@@ -185,7 +189,7 @@ static uint8_t position(int row, int column) {
 uint8_t hall_travel(uint32_t pos) {
     uint8_t level = 0;
     k_mutex_lock(&lock, K_FOREVER);
-    if (active_scanner && cal.phase == IDLE) {
+    if (active_scanner && cal.phase == IDLE && gate.enabled && !hall_adc_monitoring()) {
         for (int i = 0; i < cal.count; i++) {
             if (pos != HALL_EXTRA_POSITION + (PERIPHERAL ? HALL_KEYS : 0) + i + 1 &&
                 (pos >= 255 || position(0, i) != pos))
@@ -218,6 +222,8 @@ bool hall_read_page(struct hall_page *page) {
     for (int i = 0; i < cal.count; i++)
         page->saved &= cal.saved[i];
     page->result = result;
+    int pending = pending_key(&cal, REQUIRE_SAVED);
+    page->pending_key = pending ? FIRST_KEY + pending - 1 : 0;
     page->size = MIN(ARRAY_SIZE(page->records), cal.count - cursor);
     for (int j = 0; j < page->size; j++, cursor++) {
         int i = cursor;
@@ -273,12 +279,18 @@ static void run(void *arg, void *unused1, void *unused2) {
                 cal.polarity[i] = limits[i].polarity;
             if (!calibrate(&cal, samples, stages, now))
                 result = -EINVAL;
+            bool released = true;
             for (int i = 0; i < api->count; i++) {
                 struct endpoints p = effective_range(&cal, i);
                 levels[i] = i >= cal.count ? 0 : hall_level(samples[i], p.up, p.down, cal.span);
-                hall_step(&stages[i], i, cal.phase == IDLE ? levels[i] : HALL_FAULT, limits[i],
-                          emit);
+                if (i < cal.count && levels[i] >= 3)
+                    released = false;
             }
+            bool allowed = cal.count && cal.phase == IDLE && !pending_key(&cal, REQUIRE_SAVED) &&
+                           !hall_adc_monitoring();
+            gate_update(&gate, allowed, released, now);
+            for (int i = 0; i < api->count; i++)
+                hall_step(&stages[i], i, gate.enabled ? levels[i] : HALL_FAULT, limits[i], emit);
             hall_publish(levels, cal.count);
             k_mutex_unlock(&lock);
             k_msleep(cfg->poll_ms);
@@ -325,6 +337,7 @@ static int disable(const struct device *dev) {
     for (int i = 0; i < api->count; i++) {
         hall_step(&stages[i], i, HALL_FAULT, limits[i], emit);
     }
+    gate = (struct hall_gate){0};
     active_scanner = NULL;
     uint8_t clear[HALL_KEYS] = {0};
     hall_publish(clear, api->count);

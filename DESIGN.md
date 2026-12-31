@@ -42,6 +42,13 @@ including one clearing snapshot on release. Bound packets to 40 keys and
 require RX/TX >= 128. No devices means empty telemetry. Web UI edits one
 key, restores inheritance and renders live bars.
 
+At startup each channel needs a stable 500 ms measurement. Only failed
+channels retry. Keep the saved bottom and accept large release offsets if
+the signed span stays valid. Each half gates both contacts and Hall Move
+until zeroing and any required profile are complete. An ADC diagnostics
+lease suspends output, and resuming requires 100 ms of released samples.
+Snapshot.pending_key identifies the first missing zero or required record.
+
 D. Diagnostics uses a separate 10 s lease. The browser briefly requests
 positions_only pages on connection, then subscribes to measurements only
 while the ADC panel is open. Each side cycles through up to six sensors

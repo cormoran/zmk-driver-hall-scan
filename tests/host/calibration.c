@@ -26,13 +26,14 @@ int main(void) {
     begin_window(&c, STARTUP, 0);
     for (int i = 0; i <= 500; i += 10)
         assert(calibrate(&c, x, stages, i));
-    assert(c.phase == IDLE && c.live[0].up == 1010 && c.live[1].up == 3000);
+    assert(c.phase == IDLE && c.live[0].up == 1010 && c.live[1].up == 1800);
+    assert(!pending_key(&c, true) && hall_level(1800, c.live[1].up, c.live[1].down, 64) == 0);
     x[0] = 1018;
     calibrate(&c, x, stages, 600);
     calibrate(&c, x, stages, 1599);
     assert(c.live[0].up == 1010);
     calibrate(&c, x, stages, 1600);
-    assert(c.live[0].up == 1011 && c.live[1].up == 3000);
+    assert(c.live[0].up == 1011 && c.live[1].up == 1800);
     stages[0] = 1;
     calibrate(&c, x, stages, 3000);
     assert(c.live[0].up == 1011);
@@ -60,7 +61,7 @@ int main(void) {
     calibrate(&c, x, stages, 3532);
     calibrate(&c, x, stages, 3533);
     assert(ready_to_save(&c));
-    assert(effective_range(&c, 0).down == 1 && effective_range(&c, 1).down == 4094);
+    assert(effective_range(&c, 0).down == 1 && effective_range(&c, 1).down == 2600);
     assert(c.live[0].down == 3000 && c.live[1].down == 1000);
     x[1] = 4095;
     calibrate(&c, x, stages, 3540);
@@ -85,4 +86,37 @@ int main(void) {
     assert(!update_profile(&record, 2, 0, (uint8_t[]){50, 180, 10, 11}, 4, 64));
     assert(record.keys[0].up == 20 && !has_codes(record.keys[1]));
     assert(!update_profile(&record, 2, 2, (uint8_t[]){10, 90}, 2, 64));
+
+    begin_window(&c, STARTUP, 6000);
+    x[0] = 1350;
+    for (int i = 6000; i <= 6500; i += 10) {
+        x[1] = i == 6250 ? 2400 : 2600;
+        calibrate(&c, x, stages, i);
+    }
+    assert(c.phase == IDLE && pending_key(&c, true) == 2 && c.live[0].up == 1350);
+    x[0] = 1700;
+    for (int i = 6510; i <= 7000; i += 10)
+        calibrate(&c, x, stages, i);
+    assert(!pending_key(&c, true) && c.live[0].up == 1350 && c.live[1].up == 2600);
+    c.saved[0] = false;
+    assert(!pending_key(&c, false) && pending_key(&c, true) == 1);
+    begin_window(&c, STARTUP, 7100);
+    x[0] = 0;
+    x[1] = 900;
+    for (int i = 7100; i <= 7600; i += 10)
+        calibrate(&c, x, stages, i);
+    assert(!c.zeroed[0] && !c.zeroed[1] && c.live[1].up == 2600);
+
+    struct hall_gate g = {0};
+    gate_update(&g, true, true, 0);
+    gate_update(&g, true, false, 99);
+    gate_update(&g, true, true, 100);
+    gate_update(&g, true, true, 199);
+    assert(!g.enabled);
+    gate_update(&g, true, true, 200);
+    assert(g.enabled);
+    gate_update(&g, false, true, 201);
+    assert(!g.enabled);
+    gate_update(&g, true, false, 999);
+    assert(!g.enabled);
 }

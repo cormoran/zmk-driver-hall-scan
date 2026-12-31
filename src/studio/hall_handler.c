@@ -170,6 +170,7 @@ void hall_send_page(const struct hall_page *page) {
                                        .target = page->target,
                                        .min_span = page->min_span,
                                        .token = page->token,
+                                       .pending_key = page->pending_key,
                                        .saved = page->saved};
     snapshot.sensors.size = page->size * sizeof(struct hall_record);
     memcpy(snapshot.sensors.bytes, page->records, snapshot.sensors.size);

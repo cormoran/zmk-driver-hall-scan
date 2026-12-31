@@ -4,6 +4,15 @@ config ZMK_HALL
     select ADC if DT_HAS_CORMORAN_SLEEP_CHAIN_ENABLED
     select GPIO if DT_HAS_CORMORAN_SLEEP_CHAIN_ENABLED
 
+config ZMK_HALL_REQUIRE_CALIBRATION
+    bool "Wait for a complete saved Hall profile before sending input"
+    depends on ZMK_HALL
+    default y if SETTINGS && !SETTINGS_NONE
+    help
+      Require saved endpoints for every magnetic switch on this MCU and
+      layout. Provide an independent Studio unlock control or use unlocked
+      commissioning firmware. Disable for boards using fixed DT endpoints.
+
 config ZMK_HALL_STUDIO_RPC
     bool "Configure Hall thresholds and monitor travel in ZMK Studio"
     depends on ZMK_STUDIO

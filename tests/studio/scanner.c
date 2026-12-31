@@ -17,7 +17,7 @@ static bool check_edits(void) {
     struct hall_edit edit = {.key = 1, .count = 2, .token = 17, .size = 2, .endpoints = {62, 187}};
     if (hall_local_edit(&edit) || !hall_read_page(&page) || page.token != 17 ||
         page.records[0].up != 1000 || page.records[0].down != 3000 ||
-        page.records[0].stored_down != 187 || !page.records[0].saved || page.records[1].saved)
+        page.records[0].stored_down != 187 || !page.records[0].saved || !page.records[1].saved)
         return false;
     edit.layout = 1;
     if (hall_local_edit(&edit) != -EINVAL)
@@ -28,7 +28,7 @@ static bool check_edits(void) {
         return false;
     edit.endpoints[0] = edit.endpoints[1] = 0;
     return !hall_local_edit(&edit) && hall_read_page(&page) && !page.records[0].saved &&
-           page.records[0].down == 2000 && page.records[1].down == 2000 &&
+           page.records[0].down == 2000 && page.records[1].down == 1992 && page.pending_key == 1 &&
            !hall_local_action(START, 2, 0) && hall_read_page(&page) && page.target == 2 &&
            hall_local_edit(&edit) == -EBUSY && !hall_local_action(CANCEL, 0, 0);
 }
@@ -97,19 +97,57 @@ static void check_motion(struct k_work *work) {
     }
 }
 
+// Drive an above-threshold signal before saving, across the save, and
+// while the ADC monitor is open. None may reach the kscan listener.
+static void commission(struct k_work *work) {
+    static int step;
+    struct hall_page page = {0};
+    struct hall_edit edit = {.key = 1, .count = 2, .token = 11, .size = 2, .endpoints = {62, 125}};
+    if (step == 0) {
+        if (!hall_read_page(&page) || page.pending_key != 1 || page.records[0].level < 25 ||
+            hall_travel(0) || hall_local_edit(&edit))
+            errors++;
+    } else if (step == 1) {
+        edit.key = 2;
+        edit.endpoints[0] = 187;
+        edit.endpoints[1] = 250;
+        if (!hall_read_page(&page) || page.pending_key != 2 || hall_local_edit(&edit))
+            errors++;
+    } else if (step == 2) {
+        if (hall_travel(0) || hall_command(WATCH, 0, true))
+            errors++;
+    } else {
+        if (!hall_adc_monitoring() || hall_travel(0) || hall_command(POSITIONS, 0, true) ||
+            hall_adc_monitoring())
+            errors++;
+        printk("Hall event commissioning %s\n", errors ? "failed" : "passed");
+        return;
+    }
+    step++;
+    k_work_reschedule(k_work_delayable_from_work(work), K_MSEC(150));
+}
+static K_WORK_DELAYABLE_DEFINE(commission_work, commission);
 static int frame;
 static int64_t started;
 static int sample(const struct device *dev, uint16_t *values) {
-    if (!started)
+    if (!started) {
         started = k_uptime_get();
-    if (k_uptime_get() - started < 550) {
+        k_work_schedule(&commission_work, K_MSEC(700));
+    }
+    int64_t elapsed = k_uptime_get() - started;
+    if ((elapsed >= 650 && elapsed < 1010) || (elapsed >= 1120 && elapsed < 1160)) {
+        values[0] = 1600;
+        values[1] = 2400;
+        return 0;
+    }
+    if (elapsed < 1300) {
         values[0] = 1000;
         values[1] = 3000;
         return 0;
     }
     static const uint16_t input[][2] = {
-        {1240, 2600}, // 24%, 40% (overridden)
-        {1250, 2200}, // 25%, 80%
+        {1240, 2596}, // 24%, 40% (overridden)
+        {1252, 2192}, // 25%, 80%
         {1750, 2220}, // 75%, 78% (hysteresis)
         {1730, 4095}, // 73%, clipped
         {1720, 3000}, // primary held
@@ -117,7 +155,7 @@ static int sample(const struct device *dev, uint16_t *values) {
         {2000, 3000}, // full travel
     };
     if (moving) {
-        values[0] = 1500;
+        values[0] = 1504;
         values[1] = 3000;
         return 0;
     }

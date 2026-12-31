@@ -169,12 +169,27 @@ pointer motion and live travel all use the same direction.
 
 ## Calibrate each switch
 
-Leave all switches up for the first 500 ms after boot or a layout change.
-The scanner averages stable readings for each switch. With a saved profile,
-a shift exceeding 5% of the calibrated span or an unstable reading keeps the
-previous release point. A key held on the first boot cannot reliably be
-distinguished from a resting key. The DT defaults of 1000 and 3000 are
-placeholders. Calibrate before relying on actuation.
+Leave all switches released at boot and on every layout change. Each MCU
+measures a stable zero for every active switch in 500 ms windows. A stable
+mean becomes the live release point even if it differs substantially from
+the saved release. The saved bottom stays fixed. Unstable, clipped or
+too-narrow measurements are retried. A measurement that would reverse a
+saved range is also rejected. A switch held partway down can look stable,
+so release all switches and restart if travel appears shortened.
+
+With `CONFIG_ZMK_HALL_REQUIRE_CALIBRATION=y`, each half also requires saved
+endpoints for **every** active switch in the selected layout. This defaults
+on with persistent settings. Provide a Studio unlock control independent of
+magnetic input, or use an unlocked image for initial setup. Boards provisioned
+only with fixed DT endpoints can set the option to `n`. They still wait for
+stable zeros. Raw readings and travel remain available while input is muted.
+
+The live ADC panel pauses magnetic input on each reporting half. After
+saving, close the panel and release all switches. All channels must read
+below 3% for 100 ms before primary, extra and pointer actions resume.
+Resetting a key with required calibration pauses that half until the key
+has saved endpoints again. A cancelled calibration keeps the last saved
+profile.
 
 1. Connect the [web app](web/README.md) to the central and unlock Studio.
    Open **生 ADC・校正**. Select a key to inspect its 12-bit sample, released

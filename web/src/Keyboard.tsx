@@ -28,6 +28,7 @@ type Half = {
   count: number;
   phase: number;
   saved: boolean;
+  pendingKey: number;
   result: number;
   layout: number;
   keys: Record<number, Sensor>;
@@ -86,6 +87,7 @@ function mergePage(old: Halves, page: Snapshot): Halves {
       layout,
       saved,
       time,
+      pendingKey: page.pendingKey,
       target: page.target,
       minSpan: page.minSpan,
       token: page.token,
@@ -297,6 +299,7 @@ export function Keyboard({
       unsubscribe();
       window.clearInterval(timer);
       window.clearInterval(check);
+      if (adc) void watch(false);
     };
   }, [subscribe, index, call, data, adc, refresh, clearWrite]);
   async function command(
@@ -381,6 +384,13 @@ export function Keyboard({
         </button>
       </div>
       {error && <p className="note">{error}</p>}
+      {!adc &&
+        Object.values(sides).some((s) => s.phase === 0 && s.pendingKey > 0) && (
+          <p className="readout">
+            校正または起動時の測定が完了していない側の磁気入力を停止しています。「生
+            ADC・校正」で確認してください。
+          </p>
+        )}
       {keys.length > 0 ? (
         <div className="board">
           <svg
@@ -486,9 +496,11 @@ export function Keyboard({
       {adc && (
         <>
           <p>
-            キーを離したまま片側ずつ校正を開始してください。約 0.5
-            秒後に対象側の全キーを一つずつ底まで押し、緑になったことを確認して保存します。校正中はその側の磁気キー入力が停止し、3
-            分で自動キャンセルされます。
+            生 ADC
+            の受信中は磁気キー入力が停止します。全キーを離して片側ずつ校正を開始し、約
+            0.5
+            秒後に対象キーを一つずつ底まで押してください。緑になったら保存し、全キーを離して「ADC
+            表示を終了」を押してください。校正は 3 分で自動キャンセルされます。
           </p>
           {sensor && sensor.level !== 255 && clock - sensor.time < 1800 && (
             <p className="readout">
@@ -550,6 +562,16 @@ export function Keyboard({
                           ][s.phase]
                         }{" "}
                         {s.saved && s.phase === 0 ? "・保存済み" : ""}
+                        {s.phase === 0 && s.pendingKey > 0 && (
+                          <strong>
+                            {" "}
+                            ・入力停止中（キー {s.pendingKey}{" "}
+                            {s.keys[s.pendingKey]?.stored === null
+                              ? "未校正"
+                              : "離鍵値を確認中"}
+                            ）
+                          </strong>
+                        )}
                       </span>
                       {s.phase < 2 ? (
                         <button
