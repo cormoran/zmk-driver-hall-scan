@@ -50,6 +50,18 @@ int main(void) {
     assert(!ready_to_save(&c));
     calibrate(&c, x, stages, 3530);
     assert(ready_to_save(&c) && c.draft[0].down == 3080 && c.draft[1].down == 1200);
+    c.polarity[0] = HALL_DECREASING;
+    c.polarity[1] = HALL_INCREASING;
+    assert(!ready_to_save(&c));
+    calibrate(&c, x, stages, 3531);
+    assert(!c.draft[0].down && !c.draft[1].down);
+    x[0] = 500;
+    x[1] = 3500;
+    calibrate(&c, x, stages, 3532);
+    calibrate(&c, x, stages, 3533);
+    assert(ready_to_save(&c));
+    assert(effective_range(&c, 0).down == 1 && effective_range(&c, 1).down == 4094);
+    assert(c.live[0].down == 3000 && c.live[1].down == 1000);
     x[1] = 4095;
     calibrate(&c, x, stages, 3540);
     assert(!ready_to_save(&c));

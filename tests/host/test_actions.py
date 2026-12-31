@@ -52,7 +52,7 @@ int main(void) {
     for(int j=0;j<5;j++)assert(!q.applied[j]);
 
     uint8_t state=0;
-    struct hall_pair pair = {40,0};
+    struct hall_pair pair = {40,0,0};
 #define SAMPLE(x) hall_step(&state,7,(x),pair,emit)
     SAMPLE(100); SAMPLE(38); SAMPLE(37);
     assert(!strcmp(events,"Pp"));

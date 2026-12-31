@@ -150,6 +150,23 @@ Each `cormoran,hall-kscan` references its own sensor backend. ZMK disables
 the previous scanner before enabling the next. A single worker and ADC
 workspace serve all layouts on the MCU.
 
+## Set switch polarity
+
+Flash both halves together. The split configuration now includes polarity
+and uses a new relay identifier. In the [web app](web/README.md), open
+**生 ADC・校正** and compare raw ADC readings at rest and during a press.
+Under **磁気スイッチの極性**, choose automatic (the default), increasing
+or decreasing. Apply to all switches or select an individual key. Each key
+inherits the global direction unless you explicitly select a direction or
+automatic for that key.
+
+Automatic uses the order of the calibrated endpoints. A forced direction
+keeps the released value at 0% and projects the span in the chosen direction,
+limited to ADC codes 1–4094. The stored calibration and raw readings stay
+unchanged. Recalibrate after changing polarity for accurate travel. Manual
+calibration ignores peaks in the opposite direction. Keys, extra actions,
+pointer motion and live travel all use the same direction.
+
 ## Calibrate each switch
 
 Leave all switches up for the first 500 ms after boot or a layout change.
@@ -203,11 +220,11 @@ The extra threshold must differ from the effective primary threshold. Each
 action releases below its own threshold minus two percentage points.
 
 Hall Studio enables the custom-settings dependency. It stores only configured
-keys in a shared pool. A primary override uses 2 bytes. An extra binding uses
+keys in a shared pool. A primary or polarity override (or both) uses 2 bytes. An extra binding uses
 13 bytes including both parameters and the optional primary override. Clearing
-a key frees its payload. The global setting uses one byte when saved. The
+a key frees its payload. The global setting uses one byte by default and two with explicit polarity. The
 pool reserves a fixed RAM budget (`CONFIG_ZMK_HALL_POOL_SIZE`, default 320
-bytes). Increase this to 1041 for 80 extra bindings and the global setting.
+bytes). Increase this to 1042 for 80 extra bindings and the global setting.
 The sizes exclude descriptor, page and flash metadata. Calibration is separate.
 
 The central saves changes when persistent storage is available. The peripheral

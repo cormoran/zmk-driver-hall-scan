@@ -38,7 +38,7 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
     case cormoran_hall_Request_set_tag: {
         const cormoran_hall_SetRequest *set = &req->request_type.set;
         key = set->key;
-        struct hall_setting s = {.primary = set->primary};
+        struct hall_setting s = {.primary = set->primary, .polarity = set->polarity};
         if (set->has_extra) {
             if (!set->extra.threshold)
                 return -EINVAL;
@@ -91,10 +91,13 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
         return rc;
     }
     struct hall_setting s = hall_read(key);
-    out->global_primary = hall_read(0).primary;
+    struct hall_setting d = hall_read(0);
+    out->global_primary = d.primary;
+    out->global_polarity = d.polarity;
+    out->polarity = s.polarity;
     out->primary = s.primary ? s.primary : out->global_primary;
     out->primary_overridden = key && s.primary;
-    out->overridden = out->primary_overridden || s.extra;
+    out->overridden = out->primary_overridden || s.extra || (key && s.polarity);
     out->has_extra = s.extra != 0;
     if (s.extra)
         out->extra = (cormoran_hall_Extra){.threshold = s.extra,

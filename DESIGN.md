@@ -17,7 +17,11 @@ C. Key 0 controls the global default (25%). Keys 1..40 are central and
 custom-settings pool. A two-byte record contains a key ID and optional
 primary threshold (zero inherits). A high bit on the ID adds an extra
 threshold, a little-endian 16-bit ZMK behavior ID and two 32-bit parameters.
-Absence of a record means full inheritance. The secured Hall RPC validates
+Absence of a record means full inheritance. IDs 1–80 retain their original
+meaning. IDs above 80 encode an explicit polarity and a page-local key slot.
+The global primary byte can be followed by a polarity byte. The Hc3 relay
+packs two 7-bit thresholds and a 2-bit polarity per switch. Update both
+halves together. The secured Hall RPC validates
 bindings and rejects edits to held extra actions. The peripheral receives
 effective thresholds, sends extra contact changes in a five-byte bitmap and
 refreshes it every 100 ms while held. A 500 ms timeout releases stale contacts.

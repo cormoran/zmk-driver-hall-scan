@@ -33,7 +33,7 @@ ZMK_CUSTOM_SETTING_LARGE_POOL_DEFINE(hall_pool, CONFIG_ZMK_HALL_POOL_SIZE);
 LISTIFY(PAGES, HALL_PAGE, ())
 #define REF(n, _) &hall_page_##n
 static const struct zmk_custom_setting *const pages[] = {LISTIFY(PAGES, REF, (, ))};
-ZMK_CUSTOM_SETTING_DEFINE_POOLED(hall_default, 1, hall_pool, "cormoran__hall", "primary",
+ZMK_CUSTOM_SETTING_DEFINE_POOLED(hall_default, 2, hall_pool, "cormoran__hall", "primary",
                                  ZMK_CUSTOM_SETTING_VALUE_TYPE_BYTES, HALL_EMPTY,
                                  ZMK_CUSTOM_SETTING_CONFIDENTIALITY_DEVICE_PRIVATE,
                                  ZMK_CUSTOM_SETTING_PERMISSION_SECURE,
@@ -48,15 +48,27 @@ static K_MUTEX_DEFINE(edit_lock);
 static uint8_t held[2 * HALL_KEYS / 8];
 
 static bool valid(uint32_t n) { return n >= 3 && n <= 100; }
-static uint8_t global(void) {
-    uint8_t value = 0;
-    return !zmk_custom_setting_read_into(&hall_default, &value, 1, NULL, NULL) && valid(value)
-               ? value
-               : DEFAULT_PRIMARY;
+static struct hall_setting defaults(void) {
+    uint8_t data[2] = {0};
+    if (zmk_custom_setting_read_into(&hall_default, data, sizeof(data), NULL, NULL) ||
+        !valid(data[0]) || data[1] > HALL_AUTOMATIC)
+        return (struct hall_setting){.primary = DEFAULT_PRIMARY};
+    return (struct hall_setting){.primary = data[0], .polarity = data[1]};
 }
 
-/* [key | has_extra, primary] followed by optional [extra, id16, p1_32, p2_32].
- * Primary zero means inherit. An empty page consumes no pool region. */
+// Preserve existing key IDs 1..80. For an explicit polarity use a page-local
+// slot in one of three spare ID ranges. Bit 7 still marks an extra binding.
+#define LAST_KEY (2 * HALL_KEYS)
+BUILD_ASSERT(LAST_KEY + HALL_AUTOMATIC * PAGE_KEYS <= 127);
+static uint8_t polarity(uint8_t id) {
+    id &= 127;
+    return id <= LAST_KEY ? 0 : 1 + (id - LAST_KEY - 1) / PAGE_KEYS;
+}
+static int key_index(int page, uint8_t id) {
+    id &= 127;
+    return id <= LAST_KEY ? (int)id - 1 : page * PAGE_KEYS + (id - LAST_KEY - 1) % PAGE_KEYS;
+}
+
 struct page {
     uint8_t bytes[PAGE_BYTES];
     size_t len;
@@ -70,10 +82,10 @@ static int load_page(int index, struct page *page) {
     unsigned seen = 0;
     for (size_t i = 0; i < page->len;) {
         uint8_t *p = page->bytes + i;
-        int key = (p[0] & 127) - 1;
-        if (key < 0 || key / PAGE_KEYS != index || i + width(p) > page->len ||
-            (seen & BIT(key % PAGE_KEYS)) || (p[1] && !valid(p[1])) ||
-            (width(p) == 13 ? !valid(p[2]) || p[2] == p[1] : !p[1]))
+        int key = key_index(index, p[0]);
+        if (polarity(p[0]) > HALL_AUTOMATIC || key < 0 || key / PAGE_KEYS != index ||
+            i + width(p) > page->len || (seen & BIT(key % PAGE_KEYS)) || (p[1] && !valid(p[1])) ||
+            (width(p) == 13 ? !valid(p[2]) || p[2] == p[1] : !p[1] && !polarity(p[0])))
             return -EINVAL;
         seen |= BIT(key % PAGE_KEYS);
         i += width(p);
@@ -83,14 +95,14 @@ static int load_page(int index, struct page *page) {
 
 static size_t find_key(const struct page *page, uint8_t key) {
     size_t i = 0;
-    while (i < page->len && (page->bytes[i] & 127) != key)
+    while (i < page->len && key_index((key - 1) / PAGE_KEYS, page->bytes[i]) != key - 1)
         i += width(page->bytes + i);
     return i;
 }
 
 struct hall_setting hall_read(uint8_t key) {
     if (!key)
-        return (struct hall_setting){.primary = global()};
+        return defaults();
     struct page page;
     struct hall_setting s = {0};
     if (key > 2 * HALL_KEYS || load_page((key - 1) / PAGE_KEYS, &page))
@@ -100,6 +112,7 @@ struct hall_setting hall_read(uint8_t key) {
         return s;
     const uint8_t *p = page.bytes + i;
     s.primary = p[1];
+    s.polarity = polarity(p[0]);
     if (width(p) == 13) {
         s.extra = p[2];
         s.behavior_id = sys_get_le16(p + 3);
@@ -136,7 +149,7 @@ static int store(const struct zmk_custom_setting *setting, const uint8_t *data, 
 }
 
 static int update(uint32_t key, struct hall_setting s) {
-    if (key > 2 * HALL_KEYS || (s.primary && !valid(s.primary)))
+    if (s.polarity > HALL_AUTOMATIC || key > 2 * HALL_KEYS || (s.primary && !valid(s.primary)))
         return -EINVAL;
     struct page page;
     if (!key) {
@@ -153,13 +166,13 @@ static int update(uint32_t key, struct hall_setting s) {
                 i += width(p);
             }
         }
-        uint8_t value = s.primary;
-        return store(&hall_default, &value, 1);
+        uint8_t value[] = {s.primary, s.polarity};
+        return store(&hall_default, value, s.polarity ? 2 : 1);
     }
     if (held[(key - 1) / 8] & BIT((key - 1) % 8))
         return -EBUSY;
     if (s.extra) {
-        if (!valid(s.extra) || s.extra == (s.primary ? s.primary : global()) ||
+        if (!valid(s.extra) || s.extra == (s.primary ? s.primary : defaults().primary) ||
             s.behavior_id >= UINT16_MAX)
             return -EINVAL;
         struct zmk_behavior_binding b = binding(s);
@@ -177,9 +190,11 @@ static int update(uint32_t key, struct hall_setting s) {
         page.len -= n;
         memmove(p, p + n, page.len - i);
     }
-    if (s.primary || s.extra) {
+    if (s.primary || s.extra || s.polarity) {
         p = page.bytes + page.len;
-        p[0] = key | (s.extra ? 128 : 0);
+        uint8_t id =
+            s.polarity ? LAST_KEY + 1 + (s.polarity - 1) * PAGE_KEYS + (key - 1) % PAGE_KEYS : key;
+        p[0] = id | (s.extra ? 128 : 0);
         p[1] = s.primary;
         if (s.extra) {
             p[2] = s.extra;
@@ -226,21 +241,24 @@ void hall_invoke(uint8_t key, uint8_t source, bool pressed) {
 
 struct hall_pair hall_get(uint8_t key) {
     struct hall_setting s = hall_read(key);
-    return (struct hall_pair){s.primary ? s.primary : global(), s.extra};
+    struct hall_setting d = defaults();
+    return (struct hall_pair){s.primary ? s.primary : d.primary, s.extra,
+                              s.polarity ? s.polarity : d.polarity};
 }
 
 void hall_thresholds(struct hall_pair *out) {
-    uint8_t primary = global();
+    struct hall_setting d = defaults();
     for (int i = 0; i < HALL_KEYS; i++)
-        out[i] = (struct hall_pair){primary, 0};
+        out[i] = (struct hall_pair){d.primary, 0, d.polarity};
     for (int j = 0; j < HALL_KEYS / PAGE_KEYS; j++) {
         struct page page;
         if (load_page(j, &page))
             continue;
         for (size_t i = 0; i < page.len;) {
             uint8_t *p = page.bytes + i;
-            out[(p[0] & 127) - 1] =
-                (struct hall_pair){p[1] ? p[1] : primary, width(p) == 13 ? p[2] : 0};
+            uint8_t mode = polarity(p[0]);
+            out[key_index(j, p[0])] = (struct hall_pair){
+                p[1] ? p[1] : d.primary, width(p) == 13 ? p[2] : 0, mode ? mode : d.polarity};
             i += width(p);
         }
     }
@@ -277,7 +295,7 @@ struct hall_pair hall_get(uint8_t key) {
     return p;
 }
 #else
-struct hall_pair hall_get(uint8_t key) { return (struct hall_pair){DEFAULT_PRIMARY, 0}; }
+struct hall_pair hall_get(uint8_t key) { return (struct hall_pair){DEFAULT_PRIMARY, 0, 0}; }
 void hall_thresholds(struct hall_pair *out) {
     for (int i = 0; i < HALL_KEYS; i++)
         out[i] = hall_get(0);

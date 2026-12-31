@@ -10,13 +10,16 @@
 void hall_motion_reset(void);
 uint8_t hall_travel(uint32_t position);
 
+enum hall_polarity { HALL_DEFAULT, HALL_INCREASING, HALL_DECREASING, HALL_AUTOMATIC };
+
+// Both halves use the same little-endian ABI. Keep the split bank at 80 bytes.
 struct hall_pair {
-    uint8_t primary, extra;
+    uint16_t primary : 7, extra : 7, polarity : 2;
 };
 
 struct hall_pair hall_get(uint8_t key);
 struct hall_setting {
-    uint32_t primary, extra, behavior_id, param1, param2;
+    uint32_t primary, extra, behavior_id, param1, param2, polarity;
 };
 struct hall_setting hall_read(uint8_t key);
 int hall_set(uint32_t key, struct hall_setting setting);

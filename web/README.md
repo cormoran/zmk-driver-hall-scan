@@ -17,7 +17,14 @@ override. Independently enable an extra behavior, choose it from Studio's
 list and supply its parameters. For key presses, use the key selector or
 enter a full encoded HID usage as parameter 1. An extra threshold below the
 primary fires first. A higher one fires second. The extra applies across
-layers. Clearing a key removes both settings and frees its pool space.
+layers. Clearing a key removes its threshold, polarity and extra behavior
+and frees its pool space.
+
+Use **磁気スイッチの極性** to select whether ADC values rise or fall as you
+press. Check the raw readings in **生 ADC・校正** before choosing. Automatic
+follows the calibration endpoints. A key can inherit the global setting or
+use its own direction, including automatic. Apply the setting before starting
+calibration. Only peaks in the selected direction count during capture.
 
 Key IDs 1–40 belong to the central and 41–80 to the peripheral. Within each
 range, IDs follow the backend's local column order. The keyboard's active

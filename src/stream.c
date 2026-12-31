@@ -31,6 +31,7 @@ struct hall_levels {
     uint8_t values[HALL_KEYS];
 };
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
+_Static_assert(sizeof(struct hall_pair) == 2, "Unexpected Hall relay layout");
 struct hall_config {
     uint8_t source, floor;
     uint16_t remaining_ms;
@@ -41,10 +42,10 @@ ZMK_EVENT_DECLARE(hall_config);
 ZMK_EVENT_IMPL(hall_config);
 ZMK_EVENT_DECLARE(hall_levels);
 ZMK_EVENT_IMPL(hall_levels);
-ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(hall_config, Hc2, source)
+ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(hall_config, Hc3, source)
 ZMK_RELAY_EVENT_PERIPHERAL_TO_CENTRAL(hall_levels, Hv1, source)
 #if HALL_PERIPHERAL
-ZMK_RELAY_EVENT_HANDLE(hall_config, Hc2, source)
+ZMK_RELAY_EVENT_HANDLE(hall_config, Hc3, source)
 #else
 ZMK_RELAY_EVENT_HANDLE(hall_levels, Hv1, source)
 #endif
@@ -215,7 +216,8 @@ static int receive_config(const zmk_event_t *eh) {
     if (IS_ENABLED(CONFIG_ZMK_LOG_LEVEL_DBG)) {
         for (int i = 0; i < HALL_KEYS; i++) {
             struct hall_pair old = hall_get(HALL_KEYS + 1 + i);
-            if (old.primary != ev->pairs[i].primary || old.extra != ev->pairs[i].extra) {
+            if (old.primary != ev->pairs[i].primary || old.extra != ev->pairs[i].extra ||
+                old.polarity != ev->pairs[i].polarity) {
                 changed = HALL_KEYS + 1 + i;
                 break;
             }
@@ -224,7 +226,8 @@ static int receive_config(const zmk_event_t *eh) {
     hall_import(ev->pairs);
     if (changed) {
         struct hall_pair updated = hall_get(changed);
-        LOG_DBG("Hall key %u thresholds %u/%u", changed, updated.primary, updated.extra);
+        LOG_DBG("Hall key %u thresholds %u/%u polarity %u", changed, updated.primary, updated.extra,
+                updated.polarity);
     }
     set_lease(ev->remaining_ms, ev->floor);
     return ZMK_EV_EVENT_HANDLED;

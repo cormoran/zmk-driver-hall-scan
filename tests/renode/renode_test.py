@@ -263,8 +263,9 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
             self.fail("missing Key Press behavior")
         extra = dict(behavior_id=local_id, threshold=12, param1=0x70004)
         try:
-            result = self.call(set=dict(key=1, extra=extra)).thresholds
+            result = self.call(set=dict(key=1, extra=extra, polarity=2)).thresholds
             self.assertFalse(result.primary_overridden)
+            self.assertEqual(result.polarity, 2)
             self.assertEqual(result.extra.param1, 0x70004)
             self.assertEqual(self.call(error=True, set=dict(primary=12)).code, -17)
             self.call(set=dict(primary=10))
@@ -283,11 +284,15 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
         self.assertEqual(self.call(get={}).thresholds.primary, 25)
         reply = self.call(set=dict(key=41, primary=32))
         self.assertTrue(reply.thresholds.overridden)
-        self.assertEqual(self.call(set=dict(primary=90)).thresholds.primary, 90)
+        self.assertEqual(
+            self.call(set=dict(primary=90, polarity=1)).thresholds.primary, 90
+        )
         self.assertEqual(self.call(get=dict(key=41)).thresholds.primary, 32)
         reply = self.call(clear=dict(key=41))
         self.assertFalse(reply.thresholds.overridden)
         self.assertEqual(reply.thresholds.primary, 90)
+        self.assertEqual(reply.thresholds.global_polarity, 1)
+        self.assertEqual(reply.thresholds.polarity, 0)
         self.call(set=dict(primary=25))
 
     def test_invalid_requests(self):

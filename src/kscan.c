@@ -144,7 +144,7 @@ uint8_t hall_travel(uint32_t pos) {
             if (pos != HALL_EXTRA_POSITION + (PERIPHERAL ? HALL_KEYS : 0) + i + 1 &&
                 (pos >= 255 || position(0, i) != pos))
                 continue;
-            struct endpoints p = cal.live[i];
+            struct endpoints p = effective_range(&cal, i);
             level = hall_level(samples[i], p.up, p.down, cal.span);
             break;
         }
@@ -170,7 +170,7 @@ bool hall_read_page(struct hall_page *page) {
     page->size = MIN(ARRAY_SIZE(page->records), cal.count - cursor);
     for (int j = 0; j < page->size; j++, cursor++) {
         int i = cursor;
-        struct endpoints p = cal.phase == CAPTURE ? cal.draft[i] : cal.live[i];
+        struct endpoints p = cal.phase == CAPTURE ? cal.draft[i] : effective_range(&cal, i);
         uint8_t level = hall_level(samples[i], p.up, p.down, cal.span);
         bool fault = !samples[i] || samples[i] >= 4095 ||
                      (cal.phase == CAPTURE ? cal.keys[i].clipped : level == HALL_FAULT);
@@ -214,13 +214,14 @@ static void run(void *arg, void *unused1, void *unused2) {
                 begin_window(&cal, IDLE, now);
                 result = -ETIMEDOUT;
             }
+            hall_thresholds(limits);
+            for (int i = 0; i < cal.count; i++)
+                cal.polarity[i] = limits[i].polarity;
             if (!calibrate(&cal, samples, stages, now))
                 result = -EINVAL;
-            hall_thresholds(limits);
             for (int i = 0; i < api->count; i++) {
-                levels[i] = i >= cal.count ? 0
-                                           : hall_level(samples[i], cal.live[i].up,
-                                                        cal.live[i].down, cal.span);
+                struct endpoints p = effective_range(&cal, i);
+                levels[i] = i >= cal.count ? 0 : hall_level(samples[i], p.up, p.down, cal.span);
                 hall_step(&stages[i], i, cal.phase == IDLE ? levels[i] : HALL_FAULT, limits[i],
                           emit);
             }

@@ -84,9 +84,9 @@ int main(void) {
     sync_config(NULL);
 #else
     struct hall_config config = {.floor = 30, .remaining_ms = 10000};
-    config.pairs[0] = (struct hall_pair){31,82};
+    config.pairs[0] = (struct hall_pair){31,82,HALL_DECREASING};
     receive_config(&config);
-    assert(hall_get(41).extra == 82);
+    assert(hall_get(41).extra == 82 && hall_get(41).polarity == HALL_DECREASING);
 #endif
     assert(!sent);
     report(NULL);

@@ -16,6 +16,7 @@ import {
   connectSerial,
 } from "@cormoran/zmk-studio-react-hook";
 import {
+  Polarity,
   Thresholds,
   Request,
   Response,
@@ -231,6 +232,14 @@ function ActivePanel({ call, index }: { call: Call; index: number }) {
   );
 }
 
+const directions = {
+  [Polarity.DEFAULT]: "自動（校正値に従う）",
+  [Polarity.AUTOMATIC]: "自動（校正値に従う）",
+  [Polarity.INCREASING]: "押すと ADC が増える",
+  [Polarity.DECREASING]: "押すと ADC が減る",
+  [Polarity.UNRECOGNIZED]: "不明",
+};
+
 function Editor({ keyId, call }: { keyId: number; call: Call }) {
   const [data, setData] = useState<Thresholds>();
   const [busy, setBusy] = useState(true);
@@ -275,6 +284,7 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
               value: {
                 key: keyId,
                 primary: keyId && !data.primaryOverridden ? 0 : data.primary,
+                polarity: data.polarity,
                 extra: data.extra,
               },
             }
@@ -333,6 +343,44 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
               標準閾値を上書き
             </label>
           )}
+          <label>
+            磁気スイッチの極性
+            <select
+              aria-label="磁気スイッチの極性"
+              value={
+                !keyId && data.polarity === Polarity.AUTOMATIC
+                  ? Polarity.DEFAULT
+                  : data.polarity
+              }
+              disabled={busy}
+              onChange={(e) => {
+                setMessage("");
+                setData({
+                  ...data,
+                  polarity: Number(e.target.value) as Polarity,
+                });
+              }}
+            >
+              {keyId !== 0 && (
+                <option value={Polarity.DEFAULT}>
+                  共通設定を使用（{directions[data.globalPolarity]}）
+                </option>
+              )}
+              <option value={keyId ? Polarity.AUTOMATIC : Polarity.DEFAULT}>
+                {directions[Polarity.AUTOMATIC]}
+              </option>
+              <option value={Polarity.INCREASING}>
+                {directions[Polarity.INCREASING]}
+              </option>
+              <option value={Polarity.DECREASING}>
+                {directions[Polarity.DECREASING]}
+              </option>
+            </select>
+          </label>
+          <p className="note">
+            「生
+            ADC・校正」で押したときの値の変化を確認できます。極性を変更したら再校正をおすすめします。
+          </p>
           <label>
             標準閾値<strong>{data.primary}%</strong>
             <input
@@ -397,12 +445,16 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
                 (data.extra && data.extra.behaviorId < 0) ||
                 (!!keyId &&
                   !data.primaryOverridden &&
+                  !data.polarity &&
                   !data.extra &&
                   !data.overridden)
               }
               onClick={() =>
                 apply(
-                  keyId && !data.primaryOverridden && !data.extra
+                  keyId &&
+                    !data.primaryOverridden &&
+                    !data.extra &&
+                    !data.polarity
                     ? "clear"
                     : "set"
                 )

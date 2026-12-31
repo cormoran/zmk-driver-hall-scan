@@ -133,7 +133,15 @@ static int exercise(void) {
         hall_test_used() != 0 || hall_set(1, (struct hall_setting){.primary = 3}) ||
         hall_test_used() != 2 || hall_read(1).primary != 3 ||
         hall_set(1, (struct hall_setting){0}) || hall_read(1).primary || hall_test_used() != 0 ||
-        hall_get(1).primary != 25 || hall_set(2, (struct hall_setting){.primary = 40}) ||
+        hall_get(1).primary != 25 ||
+        hall_set(0, (struct hall_setting){.primary = 25, .polarity = HALL_DECREASING}) ||
+        hall_set(1, (struct hall_setting){.polarity = HALL_AUTOMATIC}) ||
+        hall_get(1).polarity != HALL_AUTOMATIC || hall_get(41).polarity != HALL_DECREASING ||
+        hall_test_used() != 4 || hall_set(80, (struct hall_setting){.polarity = HALL_INCREASING}) ||
+        hall_read(80).polarity != HALL_INCREASING || hall_set(80, (struct hall_setting){0}) ||
+        hall_get(80).polarity != HALL_DECREASING || hall_test_used() != 4 ||
+        hall_set(1, (struct hall_setting){.polarity = 4}) != -EINVAL ||
+        hall_set(2, (struct hall_setting){.primary = 40}) ||
         hall_set(0, (struct hall_setting){.primary = 2}) != -EINVAL ||
         hall_set(81, (struct hall_setting){.primary = 5}) != -EINVAL || kscan_config(dev, record) ||
         kscan_enable_callback(dev)) {

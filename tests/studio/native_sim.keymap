@@ -10,7 +10,7 @@
         compatible = "cormoran,hall-kscan";
         sensor = <&fake_hall>;
         released = <1000 3000>;
-        bottom = <2000 2000>;
+        bottom = <2000 4000>;
         poll-ms = <1>;
     };
 };

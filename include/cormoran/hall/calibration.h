@@ -21,6 +21,7 @@ struct calibration {
     uint16_t span;
     uint8_t count;
     bool saved;
+    uint8_t polarity[HALL_KEYS];
 };
 
 static inline void begin_window(struct calibration *c, enum hall_phase phase, uint32_t now) {
@@ -35,11 +36,27 @@ static inline bool valid_range(struct endpoints p, int span) {
     return hall_level(p.up, p.up, p.down, span) == 0;
 }
 
+static inline bool matches_polarity(uint8_t mode, int delta) {
+    return mode == HALL_INCREASING ? delta > 0 : mode == HALL_DECREASING ? delta < 0 : true;
+}
+
+// Keep the measured release and span. Only the direction changes. Never
+// turn a bad calibration into a valid one by reflecting a clipped endpoint.
+static inline struct endpoints effective_range(const struct calibration *c, int i) {
+    struct endpoints p = c->live[i];
+    if (!matches_polarity(c->polarity[i], p.down - p.up) && valid_range(p, c->span)) {
+        int bottom = 2 * p.up - p.down;
+        p.down = bottom < 1 ? 1 : bottom > 4094 ? 4094 : bottom;
+    }
+    return p;
+}
+
 static inline bool ready_to_save(const struct calibration *c) {
     if (c->phase != CAPTURE)
         return false;
     for (int i = 0; i < c->count; i++) {
-        if (c->keys[i].clipped || !valid_range(c->draft[i], c->span))
+        if (c->keys[i].clipped || !valid_range(c->draft[i], c->span) ||
+            !matches_polarity(c->polarity[i], c->draft[i].down - c->draft[i].up))
             return false;
     }
     return true;
@@ -76,9 +93,12 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
         } else if (c->phase == CAPTURE) {
             if (!x || x >= 4095)
                 m->clipped = true;
-            // Both directions. Take the smaller excursion of two successive readings.
+            // Invalidate a peak if the user switched direction during capture.
+            if (draft->down && !matches_polarity(c->polarity[i], draft->down - draft->up))
+                draft->down = 0;
+            // Take the smaller excursion of two successive readings.
             int a = x - draft->up, b = m->previous - draft->up;
-            if (m->previous && a * b > 0) {
+            if (m->previous && a * b > 0 && matches_polarity(c->polarity[i], a)) {
                 int peak = abs(a) < abs(b) ? a : b;
                 if (abs(peak) >= c->span &&
                     (!draft->down || abs(peak) > abs(draft->down - draft->up)))

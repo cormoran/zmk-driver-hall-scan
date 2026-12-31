@@ -5,6 +5,7 @@ plugins:
   - local: protoc-gen-ts_proto
     opt:
       - outputServices=false
+      - enumsAsLiterals=true
       - oneof=unions-value
       - outputJsonMethods=false
       - outputClientImpl=false

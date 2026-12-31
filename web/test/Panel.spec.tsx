@@ -124,6 +124,9 @@ function setup(
                 thresholds: {
                   primary: request.$case === "set" ? request.value.primary : 25,
                   globalPrimary: 25,
+                  polarity:
+                    request.$case === "set" ? request.value.polarity : 0,
+                  globalPolarity: 0,
                   primaryOverridden:
                     request.$case === "set" && !!request.value.primary,
                   extra:
@@ -222,6 +225,36 @@ it("edits global and individual thresholds then removes the override", async () 
     },
   });
   fireEvent.click(screen.getByText("共通設定に戻す"));
+  await screen.findByText("共通設定に戻しました");
+  expect(requests.at(-1)).toMatchObject({ $case: "clear", value: { key: 41 } });
+});
+
+it("can override polarity alone and restore inheritance", async () => {
+  const { requests } = setup();
+  const label = "磁気スイッチの極性";
+  fireEvent.change(await screen.findByLabelText(label), {
+    target: { value: "1" },
+  });
+  fireEvent.click(screen.getByText("全体に適用"));
+  await screen.findByText("設定を反映しました");
+  expect(requests.at(-1)).toMatchObject({
+    $case: "set",
+    value: { key: 0, primary: 25, polarity: 1 },
+  });
+  fireEvent.change(screen.getByLabelText("設定対象"), {
+    target: { value: "41" },
+  });
+  fireEvent.change(await screen.findByLabelText(label), {
+    target: { value: "3" },
+  });
+  fireEvent.click(screen.getByText("個別に適用"));
+  await screen.findByText("個別設定を使用中");
+  expect(requests.at(-1)).toMatchObject({
+    $case: "set",
+    value: { key: 41, primary: 0, polarity: 3 },
+  });
+  fireEvent.change(screen.getByLabelText(label), { target: { value: "0" } });
+  fireEvent.click(screen.getByText("個別に適用"));
   await screen.findByText("共通設定に戻しました");
   expect(requests.at(-1)).toMatchObject({ $case: "clear", value: { key: 41 } });
 });
