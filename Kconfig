@@ -22,8 +22,8 @@ config ZMK_HALL_TEST
     depends on ZMK_HALL && ARCH_POSIX
 
 config ZMK_HALL_TEST_LEVELS
-    bool "Publish a synthetic Hall frame for split emulation"
-    depends on ZMK_HALL && ZMK_SPLIT && !ZMK_SPLIT_ROLE_CENTRAL
+    bool "Publish synthetic Hall data for emulation"
+    depends on ZMK_HALL && !DT_HAS_CORMORAN_HALL_KSCAN_ENABLED && !ZMK_SPLIT_ROLE_CENTRAL
 
 config ZMK_HALL_INPUT
     bool "Drive pointing devices from Hall travel"

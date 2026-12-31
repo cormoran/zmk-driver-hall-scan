@@ -77,7 +77,25 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
                             req->request_type.diagnostics.enabled);
     case cormoran_hall_Request_start_calibration_tag:
         reply->which_response_type = cormoran_hall_Response_start_calibration_tag;
-        return hall_command(START, req->request_type.start_calibration.first_key, false);
+        return hall_start(req->request_type.start_calibration.first_key,
+                          req->request_type.start_calibration.key,
+                          req->request_type.start_calibration.layout);
+    case cormoran_hall_Request_set_calibration_tag: {
+        const cormoran_hall_SetCalibrationRequest *set = &req->request_type.set_calibration;
+        if (!set->key || set->key > 80 || set->layout > UINT8_MAX || !set->count ||
+            set->count > HALL_KEYS || !set->token || !set->endpoints.size ||
+            set->endpoints.size % 2 ||
+            (set->key - 1) % HALL_KEYS + set->endpoints.size / 2 > set->count)
+            return -EINVAL;
+        struct hall_edit edit = {.key = set->key,
+                                 .count = set->count,
+                                 .layout = set->layout,
+                                 .token = set->token,
+                                 .size = set->endpoints.size};
+        memcpy(edit.endpoints, set->endpoints.bytes, edit.size);
+        reply->which_response_type = cormoran_hall_Response_set_calibration_tag;
+        return hall_edit_range(&edit);
+    }
     case cormoran_hall_Request_save_calibration_tag:
         reply->which_response_type = cormoran_hall_Response_save_calibration_tag;
         return hall_command(SAVE, req->request_type.save_calibration.first_key, false);
@@ -149,6 +167,9 @@ void hall_send_page(const struct hall_page *page) {
                                        .count = page->count,
                                        .layout = page->layout,
                                        .result = page->result,
+                                       .target = page->target,
+                                       .min_span = page->min_span,
+                                       .token = page->token,
                                        .saved = page->saved};
     snapshot.sensors.size = page->size * sizeof(struct hall_record);
     memcpy(snapshot.sensors.bytes, page->records, snapshot.sensors.size);

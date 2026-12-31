@@ -1,4 +1,6 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { Backup, KeyCalibration } from "./Calibration";
+import type { Pair } from "./endpoints";
+import { useRef, useCallback, useContext, useEffect, useState } from "react";
 import { ZMKAppContext } from "@cormoran/zmk-studio-react-hook";
 import {
   call_rpc,
@@ -11,6 +13,7 @@ import { type Call, invoke, describe } from "./rpc";
 
 type Sensor = {
   time: number;
+  stored: Pair | null;
   raw: number;
   up: number;
   down: number;
@@ -19,6 +22,9 @@ type Sensor = {
   fault: boolean;
 };
 type Half = {
+  target: number;
+  minSpan: number;
+  token: number;
   count: number;
   phase: number;
   saved: boolean;
@@ -35,22 +41,32 @@ function mergePage(old: Halves, page: Snapshot): Halves {
   const first = base(firstKey);
   if (
     !sensors.length ||
-    sensors.length % 10 ||
-    sensors.length > 80 ||
+    sensors.length % 12 ||
+    sensors.length > 72 ||
     firstKey < 1 ||
     count > 40 ||
-    firstKey + sensors.length / 10 > first + count
+    firstKey + sensors.length / 12 > first + count
   )
     return old;
   const prior = old[first];
   const keys =
-    prior?.phase === phase && prior.layout === layout && prior.count === count
+    prior?.phase === phase &&
+    prior.token === page.token &&
+    prior.target === page.target &&
+    prior.layout === layout &&
+    prior.count === count
       ? { ...prior.keys }
       : {};
   const time = Date.now();
   const view = new DataView(sensors.buffer, sensors.byteOffset, sensors.length);
-  for (let i = 0; i < sensors.length; i += 10) {
-    keys[firstKey + i / 10] = {
+  for (let i = 0; i < sensors.length; i += 12) {
+    keys[firstKey + i / 12] = {
+      stored: sensors[i + 7]
+        ? {
+            released: sensors[i + 10] * 16 + 8,
+            bottom: sensors[i + 11] * 16 + 8,
+          }
+        : null,
       time,
       raw: view.getUint16(i, true),
       up: view.getUint16(i + 2, true),
@@ -62,7 +78,18 @@ function mergePage(old: Halves, page: Snapshot): Halves {
   }
   return {
     ...old,
-    [first]: { keys, count, phase, result, layout, saved, time: Date.now() },
+    [first]: {
+      keys,
+      count,
+      phase,
+      result,
+      layout,
+      saved,
+      time,
+      target: page.target,
+      minSpan: page.minSpan,
+      token: page.token,
+    },
   };
 }
 
@@ -113,8 +140,61 @@ export function Keyboard({
   const [error, setError] = useState("");
   const [attempt, reload] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const pending = useRef<{
+    token: number;
+    first: number;
+    layout: number;
+    timer: number;
+  } | null>(null);
+  const clearWrite = useCallback(() => {
+    if (pending.current) window.clearTimeout(pending.current.timer);
+    pending.current = null;
+  }, []);
+  useEffect(() => clearWrite, [clearWrite]);
+  async function write(key: number, endpoints: Uint8Array) {
+    const first = base(key),
+      side = sides[first];
+    if (pending.current || !side || side.phase !== 0) return;
+    const token = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
+    setBusy(true);
+    setError("");
+    setMessage("保存結果を待っています");
+    pending.current = {
+      token,
+      first,
+      layout: side.layout,
+      timer: window.setTimeout(() => {
+        clearWrite();
+        setBusy(false);
+        setMessage("");
+        setError(
+          "保存結果を確認できません。再接続して保存値を確認してください。"
+        );
+      }, 5000),
+    };
+    try {
+      await invoke(call, {
+        $case: "setCalibration",
+        value: {
+          key,
+          layout: side.layout,
+          count: side.count,
+          endpoints,
+          token,
+        },
+      });
+    } catch (e) {
+      if (pending.current?.token !== token) return;
+      clearWrite();
+      setBusy(false);
+      setMessage("");
+      setError(describe(e));
+    }
+  }
   const [clock, tick] = useState(0);
   const refresh = useCallback(() => {
+    setMessage("");
     setError("");
     setSides({});
     setData(undefined);
@@ -175,6 +255,19 @@ export function Keyboard({
             if (page.firstKey === 1) refresh();
             return;
           }
+          const wait = pending.current;
+          if (
+            wait &&
+            page.token === wait.token &&
+            wait.first === base(page.firstKey) &&
+            wait.layout === page.layout
+          ) {
+            clearWrite();
+            setBusy(false);
+            setMessage(page.result ? "" : "校正値を保存しました");
+            if (page.result)
+              setError("校正値を保存できませんでした (" + page.result + ")");
+          }
           setSides((old) => mergePage(old, page));
         } catch {
           setError("ADC データを読み取れませんでした。");
@@ -205,15 +298,22 @@ export function Keyboard({
       window.clearInterval(timer);
       window.clearInterval(check);
     };
-  }, [subscribe, index, call, data, adc, refresh]);
+  }, [subscribe, index, call, data, adc, refresh, clearWrite]);
   async function command(
     firstKey: number,
-    op: "startCalibration" | "saveCalibration" | "cancelCalibration"
+    op: "startCalibration" | "saveCalibration" | "cancelCalibration",
+    key = 0
   ) {
     setBusy(true);
     setError("");
     try {
-      await invoke(call, { $case: op, value: { firstKey } });
+      setMessage("");
+      if (op === "startCalibration")
+        await invoke(call, {
+          $case: op,
+          value: { firstKey, key, layout: sides[firstKey].layout },
+        });
+      else await invoke(call, { $case: op, value: { firstKey } });
     } catch (e) {
       setError(describe(e));
     } finally {
@@ -260,14 +360,18 @@ export function Keyboard({
             ))}
           </select>
         )}
-        <button className="secondary" onClick={refresh} disabled={active}>
+        <button
+          className="secondary"
+          onClick={refresh}
+          disabled={active || busy}
+        >
           配列を再取得
         </button>
         <button className="secondary" onClick={() => select(0)}>
           全キー共通に戻る
         </button>
         <button
-          disabled={active}
+          disabled={active || busy}
           onClick={() => {
             tick(Date.now());
             setAdc(!adc);
@@ -293,7 +397,12 @@ export function Keyboard({
                   : (halves[side]?.[id - side] ?? (fresh ? k.level : 255));
               const level = value <= 100 ? value : 0;
               const fault = fresh ? k.fault : value === 254;
-              const captured = fresh && s.phase === 3 && k.down > 0 && !k.fault;
+              const captured =
+                fresh &&
+                (!s.target || s.target === id) &&
+                s.phase === 3 &&
+                k.down > 0 &&
+                !k.fault;
               const binding = bindings?.[k.position];
               const option = binding && data!.behaviors.get(binding.behaviorId);
               const move = binding && option?.name === "Hall Move";
@@ -389,64 +498,117 @@ export function Keyboard({
               {sensor.fault && "校正・配線を確認"}
             </p>
           )}
+          {sensor &&
+            chosen.phase === 0 &&
+            sensor.level !== 255 &&
+            clock - sensor.time < 1800 && (
+              <KeyCalibration
+                key={[selected, chosen.layout, chosen.token].join("-")}
+                id={selected}
+                raw={sensor.raw}
+                up={sensor.up}
+                down={sensor.down}
+                stored={sensor.stored}
+                minSpan={chosen.minSpan}
+                disabled={busy || active}
+                start={() =>
+                  command(base(selected), "startCalibration", selected)
+                }
+                write={write}
+              />
+            )}
+          {message && <p role="status">{message}</p>}
           {!Object.keys(sides).length && <p>ADC データを待っています</p>}
           {Object.entries(sides).map(([start, s]) => {
             const first = +start;
-            const done = Object.values(s.keys).filter(
+            const required = s.target ? 1 : s.count;
+            const group = s.target
+              ? [s.keys[s.target]].filter(Boolean)
+              : Object.values(s.keys);
+            const done = group.filter(
               (k) => clock - k.time < 1800 && k.down && !k.fault
             ).length;
             const stale =
               clock - s.time >= 1800 ||
               Object.values(s.keys).every((k) => k.level === 255);
             return (
-              <div className="actions" key={first}>
-                <b>{first === 1 ? "親機" : "子機"}</b>
-                {stale ? (
-                  "受信待ち"
-                ) : (
-                  <>
-                    <span>
-                      {
-                        [
-                          "待機中",
-                          "起動時測定",
-                          "離鍵値を測定中",
-                          `底打ち ${done} / ${s.count}`,
-                        ][s.phase]
-                      }{" "}
-                      {s.saved && s.phase === 0 ? "・保存済み" : ""}
-                    </span>
-                    {s.phase < 2 ? (
-                      <button
-                        disabled={busy || s.phase === 1 || active}
-                        onClick={() => command(first, "startCalibration")}
-                      >
-                        校正開始
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          disabled={busy || s.phase !== 3 || done !== s.count}
-                          onClick={() => command(first, "saveCalibration")}
-                        >
-                          保存
-                        </button>
-                        <button
-                          className="secondary"
-                          disabled={busy}
-                          onClick={() => command(first, "cancelCalibration")}
-                        >
-                          キャンセル
-                        </button>
-                      </>
-                    )}
-                    {s.result !== 0 && (
-                      <span role="alert">
-                        校正エラー {s.result}
-                        。状態を確認して再試行してください。
+              <div key={first}>
+                <div className="actions">
+                  <b>{first === 1 ? "親機" : "子機"}</b>
+                  {stale ? (
+                    "受信待ち"
+                  ) : (
+                    <>
+                      <span>
+                        {s.target ? "キー " + s.target + " ・ " : ""}
+                        {
+                          [
+                            "待機中",
+                            "起動時測定",
+                            "離鍵値を測定中",
+                            `底打ち ${done} / ${required}`,
+                          ][s.phase]
+                        }{" "}
+                        {s.saved && s.phase === 0 ? "・保存済み" : ""}
                       </span>
+                      {s.phase < 2 ? (
+                        <button
+                          disabled={busy || s.phase === 1 || active}
+                          onClick={() => command(first, "startCalibration")}
+                        >
+                          校正開始
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            disabled={
+                              busy || s.phase !== 3 || done !== required
+                            }
+                            onClick={() => command(first, "saveCalibration")}
+                          >
+                            保存
+                          </button>
+                          <button
+                            className="secondary"
+                            disabled={busy}
+                            onClick={() => command(first, "cancelCalibration")}
+                          >
+                            キャンセル
+                          </button>
+                        </>
+                      )}
+                      {s.result !== 0 && (
+                        <span role="alert">
+                          校正エラー {s.result}
+                          。状態を確認して再試行してください。
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+                {s.phase === 0 && !stale && (
+                  <Backup
+                    key={s.layout}
+                    scope={{
+                      first,
+                      layout: s.layout,
+                      count: s.count,
+                      minSpan: s.minSpan,
+                    }}
+                    keys={Array.from(
+                      { length: s.count },
+                      (_, i) => s.keys[first + i]?.stored ?? null
                     )}
-                  </>
+                    write={write}
+                    disabled={
+                      busy ||
+                      active ||
+                      Object.keys(s.keys).length !== s.count ||
+                      Object.values(s.keys).some(
+                        (k) => clock - k.time >= 1800 || k.level === 255
+                      )
+                    }
+                  />
                 )}
               </div>
             );

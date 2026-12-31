@@ -279,3 +279,33 @@ input[type="checkbox"] {
   margin: 0 0.5rem 0 0;
   vertical-align: middle;
 }
+
+.calibration {
+  padding: 18px;
+  border: 1px solid #bed8ce;
+  border-radius: 14px;
+  margin: 14px 0;
+}
+.endpoints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 16px;
+  margin: 18px 0;
+}
+.endpoints > div {
+  background: #eff7f4;
+  padding: 14px;
+  border-radius: 10px;
+}
+.backup {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #d6e2de;
+}
+.backup input {
+  max-width: 100%;
+}

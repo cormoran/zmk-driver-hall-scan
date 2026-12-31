@@ -191,6 +191,19 @@ placeholders. Calibrate before relying on actuation.
    active layout via Zephyr settings. Storage must be enabled on each MCU.
    **キャンセル** and the three-minute timeout discard the draft.
 
+To recalibrate just one key, select it in **生 ADC・校正**, click
+**このキーだけ再校正**, wait for release measurement, then bottom out that
+key and click **保存**. Only that key needs to pass calibration. Magnetic
+events still pause on the selected half during measurement.
+
+For direct editing, compare the stored and applied endpoints. Enter ADC
+values from 1 to 4094 or use the buttons to copy live samples. Check the
+rounded values, then click **このキーを保存**. **このキーをリセット** clears
+that key's saved pair and restores its board defaults after confirmation.
+Both actions preserve other keys and their live corrections. Flash both
+halves and use a matching [Web UI](web/README.md) for the new diagnostics
+format and per-half JSON backup and restore.
+
 At rest, after one second within 1% of the span, the release point can
 follow drift by one ADC count every 250 ms. Drift and automatic startup
 adjustments stay in RAM. Manual saves are the only calibration flash writes.

@@ -36,6 +36,22 @@
         "subsystemIndex": 0,
         "payload": {
           "$type": "cormoran.hall.Request",
+          "setCalibration": {
+            "key": 41,
+            "count": 1,
+            "endpoints": "Prs=",
+            "token": 7
+          }
+        }
+      }
+    }
+  },
+  {
+    "custom": {
+      "call": {
+        "subsystemIndex": 0,
+        "payload": {
+          "$type": "cormoran.hall.Request",
           "set": {
             "key": 41,
             "primary": 31,

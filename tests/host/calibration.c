@@ -20,7 +20,7 @@ int main(void) {
     assert(decode_profile(&record, current, 4) && decode_codes(record.keys[0]).down == 1000);
     assert(!decode_profile(&record, current, 3));
     struct calibration c = {
-        .count = 2, .span = 64, .saved = true, .live = {{1000, 3000}, {3000, 1000}}};
+        .count = 2, .span = 64, .saved = {true, true}, .live = {{1000, 3000}, {3000, 1000}}};
     uint16_t x[] = {1010, 1800};
     uint8_t stages[] = {0, 0};
     begin_window(&c, STARTUP, 0);
@@ -71,4 +71,18 @@ int main(void) {
     for (int i = 4000; i < 4500; i += 10)
         calibrate(&c, x, stages, i);
     assert(!calibrate(&c, x, stages, 4500) && c.phase == IDLE);
+    c.target = 2;
+    begin_window(&c, RELEASE, 5000);
+    x[0] = 0;
+    x[1] = 2000;
+    for (int i = 5000; i <= 5500; i += 10)
+        assert(calibrate(&c, x, stages, i));
+    x[1] = 2700;
+    calibrate(&c, x, stages, 5510);
+    calibrate(&c, x, stages, 5520);
+    assert(ready_to_save(&c) && !c.draft[0].down && c.draft[1].down == 2700);
+    assert(update_profile(&record, 2, 0, (uint8_t[]){20, 150, 0, 0}, 4, 64));
+    assert(!update_profile(&record, 2, 0, (uint8_t[]){50, 180, 10, 11}, 4, 64));
+    assert(record.keys[0].up == 20 && !has_codes(record.keys[1]));
+    assert(!update_profile(&record, 2, 2, (uint8_t[]){10, 90}, 2, 64));
 }

@@ -20,6 +20,24 @@ static inline struct endpoints decode_codes(struct hall_codes p) {
     return (struct endpoints){p.up * 16 + 8, p.down * 16 + 8};
 }
 
+// Equal endpoints are never a valid calibration. Reserve 0/0 for DT defaults.
+static inline bool has_codes(struct hall_codes codes) { return codes.up || codes.down; }
+
+static inline bool update_profile(struct hall_profile *record, uint8_t count, int offset,
+                                  const uint8_t *bytes, int size, int span) {
+    if (count > HALL_KEYS || offset < 0 || size <= 0 || size % 2 || offset + size / 2 > count)
+        return false;
+    for (int j = 0; j < size; j += 2) {
+        struct hall_codes pair = {bytes[j], bytes[j + 1]};
+        if (has_codes(pair) && !valid_range(decode_codes(pair), span))
+            return false;
+    }
+    if (record->count != count)
+        *record = (struct hall_profile){.version = 2, .count = count};
+    memcpy(record->keys + offset, bytes, size);
+    return true;
+}
+
 static inline size_t profile_size(uint8_t count) { return 2 + count * sizeof(struct hall_codes); }
 
 static inline bool decode_profile(struct hall_profile *out, const uint8_t *data, size_t len) {

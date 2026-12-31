@@ -44,13 +44,20 @@ key, restores inheritance and renders live bars.
 
 D. Diagnostics uses a separate 10 s lease. The browser briefly requests
 positions_only pages on connection, then subscribes to measurements only
-while the ADC panel is open. Each side cycles through up to eight sensors
+while the ADC panel is open. Each side cycles through up to six sensors
 per 60 ms page. Snapshot.sensors consists of little-endian 16-bit sample,
 release and bottom codes, followed by one byte each for position,
-a reserved byte, travel and fault. Position 255 means unmapped. Snapshot.count
+saved flag, travel, fault and both stored 8-bit bins. Position 255 means unmapped. Snapshot.count
 is the active sensor count on that side. Backends return zero for the full
 frame or a positive active count for a shorter layout. A negative error
 invalidates the frame.
+
+SetCalibration writes a contiguous range of bin pairs for one layout and
+half. A zero pair clears the override. A validated copy replaces the live
+profile only after persistence succeeds. The half echoes the write token
+and result on diagnostic pages. JSON conversion runs entirely in the browser.
+A nonzero StartCalibration key limits measurement to that switch. Snapshot
+target identifies it, and min_span gives the ADC validation threshold.
 
 StartCalibration, SaveCalibration and CancelCalibration target first_key
 1 or 41. Peripheral acknowledgements confirm dispatch. Observe phase

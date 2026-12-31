@@ -10,6 +10,28 @@
 #include <zephyr/drivers/kscan.h>
 #include <cormoran/hall/backend.h>
 #include <cormoran/hall/frame.h>
+#include <cormoran/hall/diagnostics.h>
+
+static bool check_edits(void) {
+    struct hall_page page = {0};
+    struct hall_edit edit = {.key = 1, .count = 2, .token = 17, .size = 2, .endpoints = {62, 187}};
+    if (hall_local_edit(&edit) || !hall_read_page(&page) || page.token != 17 ||
+        page.records[0].up != 1000 || page.records[0].down != 3000 ||
+        page.records[0].stored_down != 187 || !page.records[0].saved || page.records[1].saved)
+        return false;
+    edit.layout = 1;
+    if (hall_local_edit(&edit) != -EINVAL)
+        return false;
+    edit.layout = 0;
+    edit.endpoints[1] = 62;
+    if (hall_local_edit(&edit) != -ERANGE || !hall_read_page(&page) || page.records[0].down != 3000)
+        return false;
+    edit.endpoints[0] = edit.endpoints[1] = 0;
+    return !hall_local_edit(&edit) && hall_read_page(&page) && !page.records[0].saved &&
+           page.records[0].down == 2000 && page.records[1].down == 2000 &&
+           !hall_local_action(START, 2, 0) && hall_read_page(&page) && page.target == 2 &&
+           hall_local_edit(&edit) == -EBUSY && !hall_local_action(CANCEL, 0, 0);
+}
 
 extern size_t hall_test_used(void);
 // Exercise both a normal keymap position and an extra binding through
@@ -71,6 +93,7 @@ static void check_motion(struct k_work *work) {
                    stopped);
         else
             printk("Hall event motion passed\n");
+        printk("Hall event calibration %s\n", check_edits() ? "passed" : "failed");
     }
 }
 

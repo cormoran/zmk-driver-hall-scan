@@ -20,11 +20,14 @@ struct calibration {
     enum hall_phase phase;
     uint16_t span;
     uint8_t count;
-    bool saved;
+    uint8_t target; // Local column plus one, or zero for all.
+    bool saved[HALL_KEYS];
     uint8_t polarity[HALL_KEYS];
 };
 
 static inline void begin_window(struct calibration *c, enum hall_phase phase, uint32_t now) {
+    if (phase == STARTUP || phase == IDLE)
+        c->target = 0;
     c->phase = phase;
     c->started = now;
     c->frames = 0;
@@ -55,6 +58,8 @@ static inline bool ready_to_save(const struct calibration *c) {
     if (c->phase != CAPTURE)
         return false;
     for (int i = 0; i < c->count; i++) {
+        if (c->target && c->target != i + 1)
+            continue;
         if (c->keys[i].clipped || !valid_range(c->draft[i], c->span) ||
             !matches_polarity(c->polarity[i], c->draft[i].down - c->draft[i].up))
             return false;
@@ -69,6 +74,8 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
     bool finish = window && now - c->started >= 500;
     bool ok = true;
     for (int i = 0; i < c->count; i++) {
+        if (c->phase >= RELEASE && c->target && c->target != i + 1)
+            continue;
         struct measurement *m = &c->keys[i];
         struct endpoints *live = &c->live[i], *draft = &c->draft[i];
         int x = samples[i], span = abs(live->down - live->up);
@@ -83,7 +90,7 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
             int up = m->sum / (c->frames + 1);
             bool stable = c->frames >= 4 && m->low > 0 && m->high < 4095 && m->high - m->low <= 32;
             if (c->phase == STARTUP) {
-                if (stable && (!c->saved || abs(up - live->up) * 20 <= span) &&
+                if (stable && (!c->saved[i] || abs(up - live->up) * 20 <= span) &&
                     valid_range((struct endpoints){up, live->down}, c->span))
                     live->up = up;
             } else {
@@ -119,7 +126,10 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
     }
     if (window)
         c->frames++;
-    if (finish)
+    if (finish) {
         c->phase = c->phase == RELEASE && ok ? CAPTURE : IDLE;
+        if (c->phase == IDLE)
+            c->target = 0;
+    }
     return ok;
 }

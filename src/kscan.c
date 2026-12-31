@@ -35,6 +35,8 @@ static struct calibration cal;
 static uint16_t samples[HALL_KEYS];
 static uint8_t layout, cursor;
 static int result;
+static uint32_t edit_token;
+#define FIRST_KEY (PERIPHERAL ? 41 : 1)
 static zmk_matrix_transform_t transform;
 
 #if PERSIST
@@ -56,6 +58,19 @@ static int load_profile(const char *name, size_t len, settings_read_cb read_cb, 
 SETTINGS_STATIC_HANDLER_DEFINE(hall_cal, "hall_cal", NULL, load_profile, NULL, NULL);
 #endif
 
+static void apply_key(const struct scanner_config *cfg, int i) {
+    struct hall_profile *profile = &profiles[layout];
+    struct endpoints p = decode_codes(profile->keys[i]);
+    cal.saved[i] = profile->count == cal.count && valid_range(p, cal.span);
+    if (cal.saved[i])
+        cal.live[i] = p;
+    else if (cfg->overrides)
+        cal.live[i] = (struct endpoints){cfg->released[i], cfg->bottom[i]};
+    else
+        cal.live[i] = decode_codes(cfg->defaults);
+    cal.keys[i].quiet = 0;
+}
+
 static void select_profile(const struct scanner_config *cfg, uint8_t count, uint32_t now) {
     const struct zmk_physical_layout *const *layouts;
     size_t n = zmk_physical_layouts_get_list(&layouts);
@@ -68,55 +83,86 @@ static void select_profile(const struct scanner_config *cfg, uint8_t count, uint
     transform = n ? layouts[layout]->matrix_transform : NULL;
     cal.count = count;
     cal.span = cfg->span;
-    cal.saved = profiles[layout].count == count;
-    for (int i = 0; cal.saved && i < count; i++)
-        cal.saved = valid_range(decode_codes(profiles[layout].keys[i]), cal.span);
-    for (int i = 0; i < count; i++) {
-        if (cal.saved)
-            cal.live[i] = decode_codes(profiles[layout].keys[i]);
-        else if (cfg->overrides)
-            cal.live[i] = (struct endpoints){cfg->released[i], cfg->bottom[i]};
-        else
-            cal.live[i] = decode_codes(cfg->defaults);
-    }
+    for (int i = 0; i < count; i++)
+        apply_key(cfg, i);
+    edit_token = 0;
     result = 0;
     cursor = 0;
     begin_window(&cal, STARTUP, now);
 }
 
-static int save_profile(void) {
-    if (!ready_to_save(&cal))
-        return -EAGAIN;
+static int commit_range(int offset, const uint8_t *bytes, int size) {
+#if PERSIST || IS_ENABLED(CONFIG_ZMK_HALL_TEST)
+    struct hall_profile record = profiles[layout];
+    if (!update_profile(&record, cal.count, offset, bytes, size, cal.span))
+        return -ERANGE;
 #if PERSIST
-    struct hall_profile record = {.version = 2, .count = cal.count};
-    for (int i = 0; i < cal.count; i++) {
-        record.keys[i] = encode_codes(cal.draft[i]);
-        if (!valid_range(decode_codes(record.keys[i]), cal.span))
-            return -ERANGE;
-    }
     char path[20];
     snprintk(path, sizeof(path), "hall_cal/%u", layout);
     int rc = settings_save_one(path, &record, profile_size(record.count));
     if (rc)
         return rc;
+#endif
     profiles[layout] = record;
-    cal.saved = true;
-    for (int i = 0; i < cal.count; i++)
-        cal.live[i] = decode_codes(record.keys[i]);
-    begin_window(&cal, IDLE, 0);
+    for (int i = offset; i < offset + size / 2; i++)
+        apply_key(active_scanner->config, i);
+    cursor = offset;
     return 0;
 #else
     return -ENOTSUP;
 #endif
 }
 
-int hall_local_action(enum hall_action action) {
+static int save_profile(void) {
+    if (!ready_to_save(&cal))
+        return -EAGAIN;
+    int offset = cal.target ? cal.target - 1 : 0;
+    int n = cal.target ? 1 : cal.count;
+    struct hall_codes codes[HALL_KEYS];
+    for (int j = 0; j < n; j++) {
+        codes[j] = encode_codes(cal.draft[offset + j]);
+        if (!valid_range(decode_codes(codes[j]), cal.span))
+            return -ERANGE;
+    }
+    int rc = commit_range(offset, (const uint8_t *)codes, n * sizeof(*codes));
+    if (!rc)
+        begin_window(&cal, IDLE, 0);
+    return rc;
+}
+
+int hall_local_edit(const struct hall_edit *edit) {
     k_mutex_lock(&lock, K_FOREVER);
+    int offset = (int)edit->key - FIRST_KEY;
+    int rc;
+    if (!active_scanner || !cal.count || cal.phase != IDLE)
+        rc = -EBUSY;
+    else if (edit->layout != layout || edit->count != cal.count || offset < 0 ||
+             edit->size > sizeof(edit->endpoints) || !edit->token)
+        rc = -EINVAL;
+    else
+        rc = commit_range(offset, edit->endpoints, edit->size);
+    edit_token = edit->token;
+    result = rc;
+    k_mutex_unlock(&lock);
+    return rc;
+}
+
+int hall_local_action(enum hall_action action, uint8_t key, uint8_t expected_layout) {
+    k_mutex_lock(&lock, K_FOREVER);
+    edit_token = 0;
     if (!active_scanner || !cal.count || cal.phase == STARTUP)
         result = -EBUSY;
     else if (action == START) {
-        begin_window(&cal, RELEASE, k_uptime_get_32());
-        result = 0;
+        if (cal.phase != IDLE)
+            result = -EBUSY;
+        else if (key &&
+                 (expected_layout != layout || key < FIRST_KEY || key >= FIRST_KEY + cal.count))
+            result = -EINVAL;
+        else {
+            cal.target = key ? key - FIRST_KEY + 1 : 0;
+            begin_window(&cal, RELEASE, k_uptime_get_32());
+            result = 0;
+        }
     } else if (action == SAVE)
         result = save_profile();
     else {
@@ -165,17 +211,25 @@ bool hall_read_page(struct hall_page *page) {
     page->count = cal.count;
     page->phase = cal.phase;
     page->layout = layout;
-    page->saved = cal.saved;
+    page->target = cal.target ? FIRST_KEY + cal.target - 1 : 0;
+    page->min_span = cal.span;
+    page->token = edit_token;
+    page->saved = true;
+    for (int i = 0; i < cal.count; i++)
+        page->saved &= cal.saved[i];
     page->result = result;
     page->size = MIN(ARRAY_SIZE(page->records), cal.count - cursor);
     for (int j = 0; j < page->size; j++, cursor++) {
         int i = cursor;
-        struct endpoints p = cal.phase == CAPTURE ? cal.draft[i] : effective_range(&cal, i);
+        bool capturing = cal.phase == CAPTURE && (!cal.target || i + 1 == cal.target);
+        struct endpoints p = capturing ? cal.draft[i] : effective_range(&cal, i);
         uint8_t level = hall_level(samples[i], p.up, p.down, cal.span);
         bool fault = !samples[i] || samples[i] >= 4095 ||
-                     (cal.phase == CAPTURE ? cal.keys[i].clipped : level == HALL_FAULT);
+                     (capturing ? cal.keys[i].clipped : level == HALL_FAULT);
+        struct hall_codes stored = cal.saved[i] ? profiles[layout].keys[i] : (struct hall_codes){0};
         page->records[j] =
-            (struct hall_record){samples[i], p.up, p.down, position(0, i), 0, level, fault};
+            (struct hall_record){samples[i], p.up,  p.down,    position(0, i), cal.saved[i],
+                                 level,      fault, stored.up, stored.down};
     }
     if (cursor == cal.count)
         cursor = 0;

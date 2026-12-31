@@ -298,6 +298,9 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
     def test_invalid_requests(self):
         for fields in (
             {"start_calibration": {"first_key": 2}},
+            {"start_calibration": {"first_key": 41, "key": 1}},
+            {"set_calibration": dict(key=41, count=1, endpoints=b"x", token=1)},
+            {"set_calibration": dict(key=42, count=1, endpoints=b"xy", token=1)},
             {"save_calibration": {"first_key": 0}},
             {"cancel_calibration": {"first_key": 81}},
             {},
@@ -310,12 +313,16 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
                 self.assertEqual(self.call(error=True, **fields).code, -22)
 
     def test_wired_diagnostics(self):
-        self.call(start_calibration=dict(first_key=41))
+        self.call(
+            set_calibration=dict(key=41, count=1, endpoints=bytes([62, 187]), token=321)
+        )
+        self.call(start_calibration=dict(first_key=41, key=41))
         self.call(diagnostics=dict(enabled=True))
         try:
             raw = self._read_response().notification.custom.custom_notification
             frame = self.hall_pb2.Snapshot.FromString(raw.payload)
-            self.assertEqual((frame.first_key, frame.phase), (41, 3))
+            self.assertEqual((frame.first_key, frame.phase, frame.target), (41, 3, 41))
+            self.assertEqual(frame.sensors[10:12], bytes([62, 187]))
             self.assertEqual(int.from_bytes(frame.sensors[:2], "little"), 1480)
         finally:
             self.call(diagnostics={})

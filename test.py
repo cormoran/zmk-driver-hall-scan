@@ -136,6 +136,7 @@ class WestCommandsTests(unittest.TestCase):
                         "CONFIG_ZMK_STUDIO=y",
                         "CONFIG_ZMK_HALL_STUDIO_RPC=y",
                         "# CONFIG_ZMK_STUDIO_LOCKING is not set",
+                        "CONFIG_ZMK_HALL_TEST_LEVELS=y",
                     ],
                     device=[],
                 ),

@@ -343,7 +343,9 @@ it("maps the peripheral through Studio and displays live depth and calibration",
         payload: Snapshot.encode(Snapshot.create(page)).finish(),
       })
     );
-  const sensors = Uint8Array.from([0xdc, 5, 232, 3, 184, 11, 0, 1, 25, 0]);
+  const sensors = Uint8Array.from([
+    0xdc, 5, 232, 3, 184, 11, 0, 1, 25, 0, 0, 0,
+  ]);
   send({ firstKey: 41, count: 1, sensors });
   const key = screen.getByRole("button", { name: "キー 41 A" });
   expect(key).toHaveAttribute(
@@ -363,7 +365,7 @@ it("maps the peripheral through Studio and displays live depth and calibration",
   await waitFor(() =>
     expect(requests).toContainEqual({
       $case: "startCalibration",
-      value: { firstKey: 41 },
+      value: { firstKey: 41, key: 0, layout: 0 },
     })
   );
   send({ firstKey: 41, count: 1, phase: 3, sensors });
@@ -442,7 +444,9 @@ it("selects non-contiguous Hall input IDs and directions from Studio metadata", 
 it("shows zero-valued Hall Move metadata and clears stale selection on Studio changes", async () => {
   const { callback } = setup(false, undefined, true, true);
   await screen.findByText("Test layout");
-  const sensors = Uint8Array.from([0xdc, 5, 232, 3, 184, 11, 0, 0, 25, 0]);
+  const sensors = Uint8Array.from([
+    0xdc, 5, 232, 3, 184, 11, 0, 0, 25, 0, 0, 0,
+  ]);
   act(() =>
     callback("custom")({
       payload: Snapshot.encode(
@@ -487,7 +491,9 @@ it("expires individual ADC records while the other page stays live", async () =>
               firstKey,
               count: 2,
               phase: 3,
-              sensors: Uint8Array.from([220, 5, 232, 3, 184, 11, 0, 0, 25, 0]),
+              sensors: Uint8Array.from([
+                220, 5, 232, 3, 184, 11, 0, 0, 25, 0, 0, 0,
+              ]),
             })
           ).finish(),
         })
@@ -503,4 +509,49 @@ it("expires individual ADC records while the other page stays live", async () =>
   } finally {
     jest.useRealTimers();
   }
+});
+
+it("keeps stored and compensated readings separate and waits for the correct half to acknowledge a write", async () => {
+  const { requests, callback } = setup(false, undefined, true);
+  await screen.findByText("Test layout");
+  fireEvent.click(screen.getByText("生 ADC・校正"));
+  const send = (firstKey: number, token = 0) =>
+    act(() =>
+      callback("custom")({
+        payload: Snapshot.encode(
+          Snapshot.create({
+            firstKey,
+            token,
+            count: 1,
+            minSpan: 64,
+            sensors: Uint8Array.from([
+              220, 5, 232, 3, 184, 11, 0, 1, 25, 0, 60, 180,
+            ]),
+          })
+        ).finish(),
+      })
+    );
+  send(41);
+  fireEvent.change(screen.getByLabelText("設定対象"), {
+    target: { value: "41" },
+  });
+  expect(screen.getByText(/保存値 968.*適用中 1000/)).toBeVisible();
+  fireEvent.click(screen.getByText("このキーだけ再校正"));
+  await waitFor(() =>
+    expect(requests).toContainEqual({
+      $case: "startCalibration",
+      value: { firstKey: 41, key: 41, layout: 0 },
+    })
+  );
+  await waitFor(() => expect(screen.getByText("このキーを保存")).toBeEnabled());
+  fireEvent.click(screen.getByText("生 ADC を底打ち値に採用"));
+  fireEvent.click(screen.getByText("このキーを保存"));
+  const req = requests.find((r) => r.$case === "setCalibration");
+  if (!req || req.$case !== "setCalibration") throw Error("missing write");
+  expect(req.value.key).toBe(41);
+  expect([...req.value.endpoints]).toEqual([60, 93]);
+  send(1, req.value.token);
+  expect(screen.getByText("保存結果を待っています")).toBeVisible();
+  send(41, req.value.token);
+  expect(await screen.findByText("校正値を保存しました")).toBeVisible();
 });

@@ -55,6 +55,24 @@ Travel updates arrive about every 50 ms. The app renews the subscription
 every four seconds. The firmware stops sending updates ten seconds after
 the last renewal.
 
+## Edit and back up calibration
+
+With **生 ADC・校正** open, select a key. Compare **保存値** (stored) with
+**適用中** (currently applied, including polarity and drift). Type released
+and bottom readings or copy the latest raw reading while holding the switch
+at the desired point. Check the preview of the rounded endpoints. Save,
+reset to board defaults, or measure that key alone. A timeout means the
+write could not be confirmed. Check the saved values before retrying.
+
+Export each half separately after all its pages arrive. The JSON file
+contains saved calibration for the active layout in sensor order. An unset
+key is represented by null. Live corrections, polarity and behavior settings
+are excluded. Use the same board and layout when restoring. The browser
+checks the file format, side, layout index, count and spans before enabling
+confirmation. Restoring replaces that half's calibration in a single write,
+including clearing any keys marked null. For example, when changing switches
+on the left half, keep a backup of its previous profile before editing it.
+
 ## Run locally
 
 Install Node.js 24, Git and `protoc`. From the `web` directory, run the
