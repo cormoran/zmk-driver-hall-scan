@@ -363,6 +363,11 @@ it("maps the peripheral through Studio and displays live depth and calibration",
   send({ firstKey: 41, count: 1, sensors, pendingKey: 41 });
   expect(screen.getByText(/キー 41 未校正/)).toBeVisible();
   expect(screen.getAllByText("1500").length).toBeGreaterThan(0);
+  send({ firstKey: 41, count: 1, sensors, target: 41, result: -11 });
+  expect(screen.getByText(/キー 41 の離鍵値が安定しません/)).toBeVisible();
+  send({ firstKey: 41, count: 1, sensors, target: 41, result: -34 });
+  expect(screen.getByText(/キー 41 の ADC が測定範囲外/)).toBeVisible();
+  send({ firstKey: 41, count: 1, sensors, pendingKey: 41 });
   fireEvent.click(screen.getByText("校正開始"));
   await waitFor(() =>
     expect(requests).toContainEqual({

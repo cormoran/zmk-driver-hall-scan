@@ -145,6 +145,7 @@ int hall_local_edit(const struct hall_edit *edit) {
         rc = -EINVAL;
     else
         rc = commit_range(offset, edit->endpoints, edit->size);
+    cal.failed = 0;
     edit_token = edit->token;
     result = rc;
     k_mutex_unlock(&lock);
@@ -154,6 +155,7 @@ int hall_local_edit(const struct hall_edit *edit) {
 int hall_local_action(enum hall_action action, uint8_t key, uint8_t expected_layout) {
     k_mutex_lock(&lock, K_FOREVER);
     edit_token = 0;
+    cal.failed = 0;
     if (!active_scanner || !cal.count || cal.phase == STARTUP)
         result = -EBUSY;
     else if (action == START) {
@@ -215,7 +217,8 @@ bool hall_read_page(struct hall_page *page) {
     page->count = cal.count;
     page->phase = cal.phase;
     page->layout = layout;
-    page->target = cal.target ? FIRST_KEY + cal.target - 1 : 0;
+    int target = cal.failed ? cal.failed : cal.target;
+    page->target = target ? FIRST_KEY + target - 1 : 0;
     page->min_span = cal.span;
     page->token = edit_token;
     page->saved = true;
@@ -278,7 +281,7 @@ static void run(void *arg, void *unused1, void *unused2) {
             for (int i = 0; i < cal.count; i++)
                 cal.polarity[i] = limits[i].polarity;
             if (!calibrate(&cal, samples, stages, now))
-                result = -EINVAL;
+                result = cal.failed_rail ? -ERANGE : -EAGAIN;
             bool released = true;
             for (int i = 0; i < api->count; i++) {
                 struct endpoints p = effective_range(&cal, i);

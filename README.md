@@ -196,7 +196,11 @@ profile.
    value, bottom value and normalized travel.
 2. With all keys released, select **校正開始** for one half. Wait for the
    500 ms release measurement to finish. Magnetic key events on that half
-   pause during calibration.
+   pause during calibration. The firmware compares five 100 ms averages,
+   so an isolated spike or small fluctuations do not invalidate a whole
+   half. If the app reports an unstable release, check the indicated key
+   with all switches released. A reading of 0 or 4095 indicates clipping
+   or an ADC fault. Check wiring and settling time before retrying.
 3. Press every switch on that half fully, one at a time. A green key means
    sufficient excursion was detected. You can press it further to refine
    its endpoint. Both increasing and decreasing signals work. A clipped

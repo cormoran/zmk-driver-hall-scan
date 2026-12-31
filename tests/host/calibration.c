@@ -2,7 +2,56 @@
 #include <assert.h>
 #include <cormoran/hall/profile.h>
 
+static void test_release_noise(void) {
+    struct calibration c = {.count = 40, .span = 64};
+    uint16_t samples[40];
+    uint8_t stages[40] = {0};
+    for (int i = 0; i < 40; i++)
+        c.live[i] = (struct endpoints){2000, i % 2 ? 1000 : 3000};
+
+    // Simulate independent jitter and one isolated spike on every channel.
+    for (int phase = STARTUP; phase <= RELEASE; phase++) {
+        begin_window(&c, phase, 0);
+        for (int t = 0; t <= 500; t += 5) {
+            for (int i = 0; i < 40; i++)
+                samples[i] = 2000 + ((t + i) % 2 ? 41 : -41);
+            if (t < 200)
+                samples[t / 5] = t % 2 ? 900 : 3100;
+            assert(calibrate(&c, samples, stages, t));
+        }
+        assert(!pending_key(&c, false) && !c.failed);
+        for (int i = 0; i < 40; i++)
+            assert(abs((phase == STARTUP ? c.live[i].up : c.draft[i].up) - 2000) <= 2);
+    }
+    assert(c.phase == CAPTURE && !ready_to_save(&c));
+    for (int i = 0; i < 40; i++)
+        samples[i] = 2000;
+    calibrate(&c, samples, stages, 505);
+    calibrate(&c, samples, stages, 510);
+    for (int i = 0; i < 40; i++)
+        assert(!c.draft[i].down);
+
+    // Guard drift, alternating excursions as large as a valid stroke, and both rails.
+    for (int mode = 0; mode < 5; mode++) {
+        begin_window(&c, RELEASE, 0);
+        for (int t = 0; t <= 500; t += 5) {
+            samples[29] = mode == 0   ? 2000 + t / 10
+                          : mode == 1 ? 2000 + (t % 2 ? 90 : -90)
+                          : mode == 2 ? (t == 80 ? 4095 : 2000)
+                          : mode == 3 ? (t == 80 ? 0 : 2000)
+                                      : 2000 + (t >= 400 ? 32 : 0);
+            assert(calibrate(&c, samples, stages, t) == (t < 500 || mode == 4));
+        }
+        if (mode == 4) {
+            assert(c.phase == CAPTURE && !c.failed);
+        } else {
+            assert(c.phase == IDLE && c.failed == 30 && c.failed_rail == (mode >= 2));
+        }
+    }
+}
+
 int main(void) {
+    test_release_noise();
     assert(sizeof(struct hall_codes) == 2 && profile_size(40) == 82);
     for (int x = 1; x < 4095; x++) {
         struct endpoints input = {x, 4095 - x};
@@ -90,11 +139,12 @@ int main(void) {
     begin_window(&c, STARTUP, 6000);
     x[0] = 1350;
     for (int i = 6000; i <= 6500; i += 10) {
-        x[1] = i == 6250 ? 2400 : 2600;
+        x[1] = i >= 6250 ? 2400 : 2600;
         calibrate(&c, x, stages, i);
     }
     assert(c.phase == IDLE && pending_key(&c, true) == 2 && c.live[0].up == 1350);
     x[0] = 1700;
+    x[1] = 2600;
     for (int i = 6510; i <= 7000; i += 10)
         calibrate(&c, x, stages, i);
     assert(!pending_key(&c, true) && c.live[0].up == 1350 && c.live[1].up == 2600);
