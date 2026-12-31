@@ -125,22 +125,20 @@ static void select_profile(const struct scanner_config *cfg, uint8_t count, uint
     begin_window(&cal, STARTUP, now);
 }
 
-static int commit_range(int offset, const uint8_t *bytes, int size) {
+static int commit_profile(const struct hall_profile *record, uint64_t mask, int offset) {
 #if PERSIST || IS_ENABLED(CONFIG_ZMK_HALL_TEST)
-    struct hall_profile record = profiles[layout];
-    if (!update_profile(&record, cal.count, offset, bytes, size, cal.span))
-        return -ERANGE;
 #if PERSIST
     char path[20];
     snprintk(path, sizeof(path), "hall_cal/%u", layout);
-    int rc = settings_save_one(path, &record, profile_size(record.count));
+    int rc = settings_save_one(path, record, profile_size(record->count));
     if (rc)
         return rc;
 #endif
-    profiles[layout] = record;
+    profiles[layout] = *record;
     gate = (struct hall_gate){0};
-    for (int i = offset; i < offset + size / 2; i++)
-        apply_key(active_scanner->config, i);
+    for (int i = 0; i < cal.count; i++)
+        if (mask & (UINT64_C(1) << i))
+            apply_key(active_scanner->config, i);
     cursor = offset;
     return 0;
 #else
@@ -148,20 +146,25 @@ static int commit_range(int offset, const uint8_t *bytes, int size) {
 #endif
 }
 
-static int save_profile(void) {
-    if (!ready_to_save(&cal))
-        return -EAGAIN;
-    int offset = cal.target ? cal.target - 1 : 0;
-    int n = cal.target ? 1 : cal.count;
-    struct hall_codes codes[HALL_KEYS];
-    for (int j = 0; j < n; j++) {
-        codes[j] = encode_codes(cal.draft[offset + j]);
-        if (!valid_range(decode_codes(codes[j]), cal.span))
-            return -ERANGE;
+static int commit_range(int offset, const uint8_t *bytes, int size) {
+    struct hall_profile record = profiles[layout];
+    if (!update_profile(&record, cal.count, offset, bytes, size, cal.span))
+        return -ERANGE;
+    uint64_t mask = ((UINT64_C(1) << (size / 2)) - 1) << offset;
+    return commit_profile(&record, mask, offset);
+}
+
+static int save_profile(bool partial) {
+    struct hall_profile record = profiles[layout];
+    uint64_t mask = stage_capture(&cal, partial, &record);
+    if (!mask)
+        return !partial && ready_to_save(&cal) ? -ERANGE : -EAGAIN;
+    int rc = commit_profile(&record, mask, cal.target ? cal.target - 1 : 0);
+    if (!rc) {
+        for (int i = 0; i < cal.count; i++)
+            cal.status[i] = calibration_status(&cal, i);
+        begin_window(&cal, IDLE, k_uptime_get_32());
     }
-    int rc = commit_range(offset, (const uint8_t *)codes, n * sizeof(*codes));
-    if (!rc)
-        begin_window(&cal, IDLE, 0);
     return rc;
 }
 
@@ -200,10 +203,10 @@ int hall_local_action(enum hall_action action, uint8_t key, uint8_t expected_lay
             begin_window(&cal, RELEASE, k_uptime_get_32());
             result = 0;
         }
-    } else if (action == SAVE)
-        result = save_profile();
+    } else if (action == SAVE || action == SAVE_PARTIAL)
+        result = save_profile(action == SAVE_PARTIAL);
     else {
-        begin_window(&cal, IDLE, 0);
+        begin_window(&cal, IDLE, k_uptime_get_32());
         result = 0;
     }
     int rc = result;
@@ -263,6 +266,8 @@ bool hall_read_page(struct hall_page *page) {
         bool capturing = cal.phase == CAPTURE && (!cal.target || i + 1 == cal.target);
         struct endpoints p = capturing ? cal.draft[i] : effective_range(&cal, i);
         page->filtered[j] = filtered[i];
+        page->noise[j] = cal.noise[i];
+        page->status[j] = calibration_status(&cal, i);
         uint8_t level = capturing ? hall_level(samples[i], p.up, p.down, cal.span) : levels[i];
         bool fault = !samples[i] || samples[i] >= 4095 ||
                      (capturing ? cal.keys[i].clipped : level == HALL_FAULT);
@@ -300,6 +305,7 @@ static void run(void *arg, void *unused1, void *unused2) {
             }
             const struct scanner_config *cfg = active_scanner->config;
             const struct hall_backend_api *api = cfg->sensor->api;
+            int64_t frame_start = k_uptime_ticks();
             int rc = api->scan(cfg->sensor, samples);
             uint32_t now = k_uptime_get_32();
             if (rc < 0 || rc > api->count)
@@ -338,8 +344,9 @@ static void run(void *arg, void *unused1, void *unused2) {
             if (!gate.enabled || !released)
                 last_active = now;
             for (int i = 0; i < api->count; i++) {
-                hall_step_tuned(&stages[i], i, gate.enabled ? levels[i] : HALL_FAULT, limits[i],
-                                emit, &triggers[i], tuning.hysteresis, tuning.rapid[i]);
+                hall_step_timed(&stages[i], i, gate.enabled ? levels[i] : HALL_FAULT, limits[i],
+                                emit, &triggers[i], tuning.hysteresis, tuning.rapid[i],
+                                tuning.exclusive_ms[i], now);
                 if (stages[i])
                     last_active = now;
 #if IS_ENABLED(CONFIG_ZMK_HALL_HE_EVENTS)
@@ -347,9 +354,12 @@ static void run(void *arg, void *unused1, void *unused2) {
 #endif
             }
             uint32_t delay = now - last_active >= 1000 ? cfg->idle_ms : cfg->poll_ms;
-            hall_publish(levels, cal.count);
+            hall_publish(levels, stages, cal.count);
             k_mutex_unlock(&lock);
-            k_msleep(delay);
+            // Include acquisition and processing in the target period. If late,
+            // sleep at least one tick to avoid starving the rest of the system.
+            int64_t left = k_ms_to_ticks_ceil64(delay) - (k_uptime_ticks() - frame_start);
+            k_sleep(K_TICKS(left > 0 ? left : 1));
         }
     }
 }
@@ -391,6 +401,7 @@ static int disable(const struct device *dev) {
     struct hall_pair limits[HALL_KEYS];
     hall_thresholds(limits);
     for (int i = 0; i < api->count; i++) {
+        triggers[i] = (struct hall_trigger){0};
         hall_step(&stages[i], i, HALL_FAULT, limits[i], emit);
 #if IS_ENABLED(CONFIG_ZMK_HALL_HE_EVENTS)
         report_height(i, -1, cfg);
@@ -400,7 +411,7 @@ static int disable(const struct device *dev) {
     gate = (struct hall_gate){0};
     active_scanner = NULL;
     uint8_t clear[HALL_KEYS] = {0};
-    hall_publish(clear, api->count);
+    hall_publish(clear, NULL, api->count);
     k_mutex_unlock(&lock);
 #if IS_ENABLED(CONFIG_ZMK_HALL_INPUT) && !PERIPHERAL
     // Motion timers acquire the scan lock while sampling.

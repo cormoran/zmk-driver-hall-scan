@@ -387,3 +387,22 @@ input[type="checkbox"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.calibration-issues {
+  list-style: none;
+  padding: 0;
+  max-height: 13rem;
+  overflow: auto;
+}
+.calibration-issues li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.25rem;
+  color: #803a25;
+  font-size: 0.875rem;
+}
+.calibration-issues button {
+  flex-shrink: 0;
+  padding: 0.5rem 0.75rem;
+}

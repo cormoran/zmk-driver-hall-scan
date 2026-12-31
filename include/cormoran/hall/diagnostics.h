@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-enum hall_action { WATCH, POSITIONS, START, SAVE, CANCEL };
+enum hall_action { WATCH, POSITIONS, START, SAVE, CANCEL, SAVE_PARTIAL };
 struct hall_edit {
     uint32_t token;
     uint8_t source, key, layout, count, size;
@@ -23,8 +23,9 @@ struct hall_page {
     int16_t result;
     uint16_t min_span;
     uint32_t token;
-    struct hall_record records[6];
-    uint16_t filtered[6];
+    struct hall_record records[4];
+    uint16_t filtered[4], noise[4];
+    uint8_t status[4];
 };
 int hall_command(enum hall_action action, uint32_t first, bool enabled);
 void hall_send_page(const struct hall_page *page);

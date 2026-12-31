@@ -4,7 +4,8 @@
 struct hall_tuning {
     uint16_t stroke_um;
     uint8_t filter, top, bottom, hysteresis, curve25, curve50, curve75;
-    uint8_t rapid[HALL_KEYS]; // high nibble press, low nibble release. Zero disables.
+    uint8_t rapid[HALL_KEYS];        // high nibble press, low nibble release. Zero disables.
+    uint8_t exclusive_ms[HALL_KEYS]; // Extra binding decision window, 0 for independent contacts.
 };
 #ifdef CONFIG_ZMK_HALL_FILTER_DEFAULT
 #define HALL_DEFAULT_FILTER CONFIG_ZMK_HALL_FILTER_DEFAULT

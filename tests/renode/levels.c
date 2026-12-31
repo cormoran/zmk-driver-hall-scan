@@ -4,7 +4,7 @@
 
 static int inject(void) {
     const uint8_t levels[] = {24, 25, 99};
-    hall_publish(levels, ARRAY_SIZE(levels));
+    hall_publish(levels, (uint8_t[]){1, 1, 2}, ARRAY_SIZE(levels));
     return 0;
 }
 SYS_INIT(inject, APPLICATION, 95);
@@ -30,6 +30,8 @@ bool hall_read_page(struct hall_page *page) {
     page->target = target;
     page->token = token;
     page->min_span = 64;
+    page->noise[0] = 300;
+    page->status[0] = 1;
     page->filtered[0] = 1475;
     page->records[0] = (struct hall_record){1480,
                                             up || down ? up * 16 + 8 : 1000,

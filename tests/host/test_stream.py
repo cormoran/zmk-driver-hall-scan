@@ -58,6 +58,7 @@ void hall_tuning_import(const struct hall_tuning *in) { tuning_bank = *in; }
 static int tuning_updates;
 #define raise_hall_tuning_update(packet) do { \
     assert(packet.profile.rapid[39] == 0x8f); \
+    assert(packet.profile.exclusive_ms[39] == 250); \
     assert(packet.profile.stroke_um == 3200); \
     tuning_updates++; \
 } while (0)
@@ -65,18 +66,20 @@ static int tuning_updates;
 #define as_hall_levels(e) ((const struct hall_levels *)(e))
 
 static int sent;
+static uint8_t mask;
 static uint8_t first, values[HALL_KEYS];
 static struct hall_pair bank[HALL_KEYS];
 struct hall_pair hall_get(uint8_t key) { return bank[key - 41]; }
 void hall_import(const struct hall_pair *pairs) {
     for (int i = 0; i < HALL_KEYS; ++i) bank[i] = pairs[i];
 }
-void hall_notify(uint8_t start, const uint8_t *levels, uint8_t count) {
+void hall_notify(uint8_t start, const uint8_t *levels, const uint8_t *contacts, uint8_t count) {
+    mask=contacts[0];
     first = start;
     for (int i = 0; i < count; ++i) values[i] = levels[i];
     sent++;
 }
-#define raise_hall_levels(frame) hall_notify(41, frame.values, frame.count)
+#define raise_hall_levels(frame) hall_notify(41, frame.values, frame.contacts, frame.count)
 #define raise_hall_config(config) do { \
     assert(config.remaining_ms == 9950); \
     assert(config.floor == 30); \
@@ -85,14 +88,15 @@ void hall_notify(uint8_t start, const uint8_t *levels, uint8_t count) {
 #include "src/stream.c"
 
 int main(void) {
-    hall_publish((uint8_t[]){29,30,100}, 3);
+    hall_publish((uint8_t[]){29,30,100}, (uint8_t[]){3,1,2}, 3);
     report(NULL);
     assert(!sent);
 #if HALL_CENTRAL
     tuning_bank.stroke_um = 3200;
+    tuning_bank.exclusive_ms[39] = 250;
     tuning_bank.rapid[39] = 0x8f;
     bank[39].extra = 97;
-    hall_stream(true, 30);
+    hall_stream(true, 30, 50);
     assert(sync_work == K_NO_WAIT);
     now = 50;
     sync_config(NULL);
@@ -101,20 +105,22 @@ int main(void) {
     struct hall_tuning_update update = {.profile = HALL_TUNING_DEFAULT};
     update.profile.rapid[39] = 0x8f;
     update.profile.stroke_um = 3200;
+    update.profile.exclusive_ms[39] = 250;
     receive_tuning(&update);
+    assert(tuning_bank.exclusive_ms[39] == 250);
     assert(tuning_bank.rapid[39] == 0x8f && tuning_bank.stroke_um == 3200);
-    struct hall_config config = {.floor = 30, .remaining_ms = 10000};
+    struct hall_config config = {.floor = 30, .interval=50, .remaining_ms = 10000};
     config.pairs[0] = (struct hall_pair){31,82,HALL_DECREASING};
     receive_config(&config);
     assert(hall_get(41).extra == 82 && hall_get(41).polarity == HALL_DECREASING);
 #endif
     assert(!sent);
     report(NULL);
-    assert(sent == 1 && report_work == 50);
+    assert(sent == 1 && report_work == 50 && mask==36);
     assert(values[0] == 255 && values[1] == 30 && values[2] == 100);
     report(NULL);
     assert(sent == 2);
-    hall_publish((uint8_t[]){29,0,0}, 3);
+    hall_publish((uint8_t[]){29,0,0}, NULL, 3);
     report(NULL);
     assert(sent == 3 && values[1] == 255 && values[2] == 255);
     report(NULL);
@@ -128,12 +134,12 @@ int main(void) {
     report(NULL);
     assert(sent == 5 && values[0] == 255);
     on_lock(&(struct lock_event){0});
-    hall_publish((uint8_t[]){80}, 1);
+    hall_publish((uint8_t[]){80}, NULL, 1);
     report(NULL);
     assert(sent == 5);
 #endif
-    hall_publish((uint8_t[]){0}, 1);
-    hall_stream(true, 0);
+    hall_publish((uint8_t[]){0}, NULL, 1);
+    hall_stream(true, 0, 50);
     sent = 0;
     now += 9999;
     report(NULL);
@@ -141,11 +147,11 @@ int main(void) {
     now++;
     report(NULL);
     assert(sent == 1);
-    hall_stream(true, 100);
-    hall_publish((uint8_t[]){HALL_FAULT,99,100}, 3);
+    hall_stream(true, 100, 250);
+    hall_publish((uint8_t[]){HALL_FAULT,99,100}, NULL, 3);
     report(NULL);
-    assert(sent == 2 && values[0] == HALL_FAULT && values[1] == 255 && values[2] == 100);
-    hall_stream(false, 0);
+    assert(report_work == 250 && sent == 2 && values[0] == HALL_FAULT && values[1] == 255 && values[2] == 100);
+    hall_stream(false, 0, 50);
     report(NULL);
     assert(sent == 2);
 }

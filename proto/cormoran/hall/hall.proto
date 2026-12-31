@@ -9,6 +9,7 @@ message Extra {
     uint32 behavior_id = 2;
     uint32 param1 = 3;
     uint32 param2 = 4;
+    uint32 exclusive_ms = 5; // 0 independent, 1..250 ms to choose a deeper action.
 }
 
 enum Polarity {
@@ -30,6 +31,7 @@ message ClearRequest { uint32 key = 1; }
 message StreamRequest {
     bool enabled = 1;
     uint32 floor = 2;
+    uint32 interval_ms = 3; // 25..250 ms, 0 selects 50 ms.
 }
 
 message DiagnosticsRequest {
@@ -45,7 +47,10 @@ message StartCalibrationRequest {
 }
 message StartCalibrationResponse {}
 
-message SaveCalibrationRequest { uint32 first_key = 1; }
+message SaveCalibrationRequest {
+    uint32 first_key = 1;
+    bool partial = 2;
+}
 message SaveCalibrationResponse {}
 
 // Contiguous keys within one active half. One pair of 8-bit bins per key.
@@ -100,6 +105,7 @@ message ClearResponse { Thresholds thresholds = 1; }
 message StreamResponse {
     bool enabled = 1;
     uint32 floor = 2;
+    uint32 interval_ms = 3; // 25..250 ms, 0 selects 50 ms.
 }
 
 message ErrorResponse { int32 code = 1; }
@@ -125,7 +131,7 @@ message Response {
 message Snapshot {
     uint32 first_key = 1;
     bytes levels = 2;
-    // Diagnostic pages carry up to six 12-byte records instead of levels.
+    // Diagnostic pages carry up to four 12-byte records instead of levels.
     bytes sensors = 3;
     uint32 phase = 4;
     uint32 count = 5;
@@ -137,6 +143,9 @@ message Snapshot {
     fixed32 token = 11;
     uint32 pending_key = 12; // First key missing a saved profile or stable zero.
     bytes filtered = 13;     // Optional little-endian 12-bit ADC samples, two bytes per sensor.
+    bytes noise = 14;        // Release-window peak-to-peak ADC, little-endian uint16 per key.
+    bytes status = 15;   // Per key: unknown, stable, unstable, rail, range, missing, short span.
+    bytes contacts = 16; // Two bits per visible key, primary then extra, low bits first.
 }
 
 // Percent of travel, except for the physical stroke and filter preset.

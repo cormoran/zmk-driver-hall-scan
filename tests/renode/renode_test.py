@@ -261,12 +261,21 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
                 break
         else:
             self.fail("missing Key Press behavior")
-        extra = dict(behavior_id=local_id, threshold=12, param1=0x70004)
+        extra = dict(
+            behavior_id=local_id, threshold=12, param1=0x70004, exclusive_ms=250
+        )
         try:
             result = self.call(set=dict(key=1, extra=extra, polarity=2)).thresholds
             self.assertFalse(result.primary_overridden)
             self.assertEqual(result.polarity, 2)
             self.assertEqual(result.extra.param1, 0x70004)
+            self.assertEqual(result.extra.exclusive_ms, 250)
+            self.assertEqual(
+                self.call(
+                    error=True, set=dict(key=1, extra={**extra, "exclusive_ms": 251})
+                ).code,
+                -22,
+            )
             self.assertEqual(self.call(error=True, set=dict(primary=12)).code, -17)
             self.call(set=dict(primary=10))
             result = self.call(get=dict(key=1)).thresholds
@@ -372,6 +381,8 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
             {"set": {"primary": 40, "key": 1, "extra": {"threshold": 40}}},
             {"clear": {}},
             {"stream": {"enabled": True, "floor": 101}},
+            {"stream": {"enabled": True, "interval_ms": 24}},
+            {"stream": {"enabled": True, "interval_ms": 251}},
         ):
             with self.subTest(fields=fields):
                 self.assertEqual(self.call(error=True, **fields).code, -22)
@@ -386,6 +397,8 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
             raw = self._read_response().notification.custom.custom_notification
             frame = self.hall_pb2.Snapshot.FromString(raw.payload)
             self.assertEqual((frame.first_key, frame.phase, frame.target), (41, 3, 41))
+            self.assertEqual(frame.noise, bytes([44, 1]))
+            self.assertEqual(frame.status, bytes([1]))
             self.assertEqual(frame.sensors[10:12], bytes([62, 187]))
             self.assertEqual(int.from_bytes(frame.sensors[:2], "little"), 1480)
         finally:
@@ -394,14 +407,16 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
 
     def test_wired_stream(self):
         pb = self.hall_pb2
-        reply = self.call(stream=dict(enabled=True, floor=25))
+        reply = self.call(stream=dict(enabled=True, floor=25, interval_ms=100))
         self.assertTrue(reply.enabled)
         self.assertEqual(reply.floor, 25)
+        self.assertEqual(reply.interval_ms, 100)
         try:
             notification = self._read_response().notification.custom.custom_notification
             frame = pb.Snapshot.FromString(notification.payload)
             self.assertEqual(frame.first_key, 41)
             self.assertEqual(frame.levels, bytes([255, 25, 99]))
+            self.assertEqual(frame.contacts, bytes([36]))
         finally:
             self.assertFalse(self.call(stream={}).enabled)
 

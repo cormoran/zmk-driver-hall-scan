@@ -86,6 +86,11 @@ standard Hall Move binding in Studio or assign None to the primary action.
 Speed grows with travel. The output interval is set in the
 [device definition](../README.md#move-a-pointer-with-key-travel).
 
+For exclusive shallow and deep actions, enable **浅押しと深押しのどちらか一方だけ発動**
+on a key with an extra behavior. The shallow action waits up to the selected
+1–250 ms. An early release taps it. Reaching the deeper threshold before
+the deadline selects only the deeper action. Disable the option to allow both.
+
 ## Monitor travel
 
 Set a reporting threshold and start the monitor. This threshold is independent
@@ -97,7 +102,11 @@ to see raw 12-bit readings instead of the second legend. Select a key to see
 both endpoints and its travel. Follow the [calibration steps](../README.md#calibrate-each-switch)
 to measure and save one half at a time.
 
-Travel updates arrive about every 50 ms. The app renews the subscription
+Select **通知間隔** before starting. The default is 50 ms, with options
+from 25 to 250 ms. Peripheral samples refresh at most every 50 ms.
+The labels show the scanner contact state at sampling time. **未発動** means
+neither contact has fired, **標準** is the primary and **追加** is the extra.
+A short tap can occur entirely between samples. The app renews the subscription
 every four seconds. The firmware stops sending updates ten seconds after
 the last renewal.
 
@@ -109,6 +118,20 @@ mute input. If the browser disconnects, the lease expires within ten seconds.
 When the panel reports a pending key, check its saved endpoints and release
 the switch for a stable zero. Complete the profile for each half, close the
 panel and release all keys for at least 100 ms.
+
+Select a key in **生 ADC・校正** to see the peak-to-peak ADC variation
+during the last release measurement. The list below the keyboard identifies
+unstable, saturated, potentially held or undersampled keys and insufficient
+travel. Select a key from the list to inspect it. During a whole-half
+capture, **測定できたキーだけ保存** saves valid readings while keeping
+previous values for the remaining keys. A half that still requires
+calibration stays muted.
+
+After a confirmed change, **校正を元に戻す** restores the preceding stored
+values on that half. **校正をやり直す** reapplies the change. Each half
+has one step of history in the current browser session. The controls
+appear only when fresh readings confirm the expected layout, key count,
+write token and saved values. Keep a file backup for longer-term recovery.
 
 With **生 ADC・校正** open, select a key. Compare **保存値** (stored) with
 **適用中** (currently applied, including polarity and drift). Type released

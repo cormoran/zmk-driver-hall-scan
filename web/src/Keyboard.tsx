@@ -16,6 +16,8 @@ type Sensor = {
   stored: Pair | null;
   raw: number;
   filtered?: number;
+  noise?: number;
+  status?: number;
   up: number;
   down: number;
   position: number;
@@ -56,16 +58,18 @@ function mergePage(old: Halves, page: Snapshot): Halves {
     prior.token === page.token &&
     prior.target === page.target &&
     prior.layout === layout &&
-    prior.count === count
+    prior.count === count &&
+    prior.minSpan === page.minSpan
       ? { ...prior.keys }
       : {};
   const time = Date.now();
   const view = new DataView(sensors.buffer, sensors.byteOffset, sensors.length);
-  const { filtered } = page;
-  const processed =
-    filtered.length === sensors.length / 6
-      ? new DataView(filtered.buffer, filtered.byteOffset, filtered.length)
+  const words = (bytes: Uint8Array) =>
+    bytes.length === sensors.length / 6
+      ? new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
       : undefined;
+  const processed = words(page.filtered);
+  const noise = words(page.noise);
   for (let i = 0; i < sensors.length; i += 12) {
     keys[firstKey + i / 12] = {
       stored: sensors[i + 7]
@@ -77,6 +81,11 @@ function mergePage(old: Halves, page: Snapshot): Halves {
       time,
       raw: view.getUint16(i, true),
       filtered: processed?.getUint16(i / 6, true),
+      noise: noise?.getUint16(i / 6, true),
+      status:
+        page.status.length === sensors.length / 12
+          ? page.status[i / 12]
+          : undefined,
       up: view.getUint16(i + 2, true),
       down: view.getUint16(i + 4, true),
       position: sensors[i + 6],
@@ -100,6 +109,62 @@ function mergePage(old: Halves, page: Snapshot): Halves {
       token: page.token,
     },
   };
+}
+
+const reasons = [
+  "未測定",
+  "安定",
+  "離鍵値の変動が大きすぎます",
+  "ADC が測定範囲外です",
+  "押下中または校正範囲外です",
+  "離鍵時のサンプル数が不足しています",
+  "底打ちまでの変化量が不足しています",
+];
+
+function freshReading(k: Sensor | undefined, now: number) {
+  return !!k && k.level !== 255 && now - k.time < 1800;
+}
+
+function measured(k: Sensor) {
+  return !!k.down && !k.fault && (k.status === undefined || k.status === 1);
+}
+
+// Keep only the affected range. Restoring one key must not replace the
+// zero-point corrections for the rest of the half.
+type Change = {
+  key: number;
+  count: number;
+  layout: number;
+  token: number;
+  before: Uint8Array;
+  after: Uint8Array;
+  redo: boolean;
+};
+
+function storedBytes(side: Half, key: number, length: number, now: number) {
+  const bytes = new Uint8Array(length);
+  for (let j = 0; j < length; j += 2) {
+    const k = side.keys[key + j / 2];
+    if (!freshReading(k, now)) return;
+    if (k.stored) {
+      bytes[j] = k.stored.released >> 4;
+      bytes[j + 1] = k.stored.bottom >> 4;
+    }
+  }
+  return bytes;
+}
+
+function matches(change: Change, side: Half, now: number) {
+  if (
+    side.phase !== 0 ||
+    side.result ||
+    side.layout !== change.layout ||
+    side.count !== change.count ||
+    side.token !== change.token
+  )
+    return false;
+  const current = storedBytes(side, change.key, change.after.length, now);
+  return current?.every((b, j) => b === change.after[j]);
 }
 
 function calibrationError(side: Half) {
@@ -161,6 +226,35 @@ export function Keyboard({
   const [attempt, reload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [history, setHistory] = useState<Record<number, Change>>({});
+  function remember(
+    key: number,
+    after: Uint8Array,
+    token: number,
+    redo = false
+  ) {
+    const first = base(key);
+    const side = sides[first];
+    const before = storedBytes(side, key, after.length, Date.now());
+    if (!before) return;
+    const unchanged = (j: number) =>
+      before[j] === after[j] && before[j + 1] === after[j + 1];
+    let start = 0,
+      end = after.length;
+    while (start < end && unchanged(start)) start += 2;
+    if (start === end) return;
+    while (unchanged(end - 2)) end -= 2;
+    const change = {
+      key: key + start / 2,
+      token,
+      layout: side.layout,
+      count: side.count,
+      before: before.slice(start, end),
+      after: after.slice(start, end),
+      redo,
+    };
+    setHistory((old) => ({ ...old, [first]: change }));
+  }
   const pending = useRef<{
     token: number;
     first: number;
@@ -172,7 +266,7 @@ export function Keyboard({
     pending.current = null;
   }, []);
   useEffect(() => clearWrite, [clearWrite]);
-  async function write(key: number, endpoints: Uint8Array) {
+  async function write(key: number, endpoints: Uint8Array, redo = false) {
     const first = base(key),
       side = sides[first];
     if (pending.current || !side || side.phase !== 0) return;
@@ -180,6 +274,7 @@ export function Keyboard({
     setBusy(true);
     setError("");
     setMessage("保存結果を待っています");
+    remember(key, endpoints, token, redo);
     pending.current = {
       token,
       first,
@@ -217,6 +312,7 @@ export function Keyboard({
     setMessage("");
     setError("");
     setSides({});
+    setHistory({});
     setData(undefined);
     resetSelection();
     reload((n) => n + 1);
@@ -245,6 +341,7 @@ export function Keyboard({
         const next = await readLayout(connection, () => live);
         if (live) {
           setSides({});
+          setHistory({});
           setData(next);
           setLayer(0);
         }
@@ -323,7 +420,8 @@ export function Keyboard({
   async function command(
     firstKey: number,
     op: "startCalibration" | "saveCalibration" | "cancelCalibration",
-    key = 0
+    key = 0,
+    partial = false
   ) {
     setBusy(true);
     setError("");
@@ -334,7 +432,27 @@ export function Keyboard({
           $case: op,
           value: { firstKey, key, layout: sides[firstKey].layout },
         });
-      else await invoke(call, { $case: op, value: { firstKey } });
+      else if (op === "saveCalibration") {
+        const side = sides[firstKey];
+        const start = side.target || firstKey;
+        const bytes = storedBytes(
+          side,
+          start,
+          side.target ? 2 : side.count * 2,
+          Date.now()
+        );
+        if (bytes) {
+          for (let j = 0; j < bytes.length; j += 2) {
+            const k = side.keys[start + j / 2];
+            if (measured(k)) {
+              bytes[j] = k.up >> 4;
+              bytes[j + 1] = k.down >> 4;
+            }
+          }
+          remember(start, bytes, 0);
+        }
+        await invoke(call, { $case: op, value: { firstKey, partial } });
+      } else await invoke(call, { $case: op, value: { firstKey } });
     } catch (e) {
       setError(describe(e));
     } finally {
@@ -429,8 +547,7 @@ export function Keyboard({
                 fresh &&
                 (!s.target || s.target === id) &&
                 s.phase === 3 &&
-                k.down > 0 &&
-                !k.fault;
+                measured(k);
               const binding = bindings?.[k.position];
               const option = binding && data!.behaviors.get(binding.behaviorId);
               const move = binding && option?.name === "Hall Move";
@@ -528,6 +645,12 @@ export function Keyboard({
                   フィルター後 <b>{sensor.filtered}</b>{" "}
                 </>
               )}
+              {!!sensor.status && (
+                <>
+                  離鍵時の変動幅 {sensor.noise ?? "—"} ADC（
+                  {reasons[sensor.status] ?? "不明"}）{" "}
+                </>
+              )}
               離鍵 {sensor.up}
               底打ち {sensor.down || "未測定"} 押し込み{" "}
               {sensor.level <= 100 ? sensor.level + "%" : "—"}{" "}
@@ -562,8 +685,25 @@ export function Keyboard({
               ? [s.keys[s.target]].filter(Boolean)
               : Object.values(s.keys);
             const done = group.filter(
-              (k) => clock - k.time < 1800 && k.down && !k.fault
+              (k) => freshReading(k, clock) && measured(k)
             ).length;
+            const partial =
+              s.phase === 3 &&
+              !s.target &&
+              done > 0 &&
+              done < required &&
+              group.length === required &&
+              group.every(
+                (k) => freshReading(k, clock) && k.status !== undefined
+              );
+            const problems = Object.entries(s.keys).filter(
+              ([, k]) =>
+                freshReading(k, clock) &&
+                (k.status ?? 0) > 1 &&
+                !(s.phase === 3 && k.status === 6 && !k.down)
+            );
+            const change = history[first];
+            const sideName = first === 1 ? "親機" : "子機";
             const stale =
               clock - s.time >= 1800 ||
               Object.values(s.keys).every((k) => k.level === 255);
@@ -616,6 +756,21 @@ export function Keyboard({
                           >
                             保存
                           </button>
+                          {partial && (
+                            <>
+                              <button
+                                disabled={busy}
+                                onClick={() =>
+                                  command(first, "saveCalibration", 0, true)
+                                }
+                              >
+                                測定できたキーだけ保存
+                              </button>
+                              <small>
+                                残りのキーは保存値を変更しません。未校正のキーがある側は入力停止のままです。
+                              </small>
+                            </>
+                          )}
                           <button
                             className="secondary"
                             disabled={busy}
@@ -631,6 +786,36 @@ export function Keyboard({
                     </>
                   )}
                 </div>
+                {!stale && !!problems.length && (
+                  <ul className="calibration-issues">
+                    {problems.map(([id, k]) => (
+                      <li key={id}>
+                        <button
+                          className="secondary"
+                          onClick={() => select(+id)}
+                        >
+                          キー {id}
+                        </button>
+                        <span>
+                          {reasons[k.status!] ?? "測定エラー"}（離鍵時の変動幅{" "}
+                          {k.noise ?? "—"} ADC）
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {!stale && change && matches(change, s, clock) && (
+                  <button
+                    className="secondary"
+                    disabled={busy || active}
+                    onClick={() => {
+                      if (matches(change, s, Date.now()))
+                        void write(change.key, change.before, !change.redo);
+                    }}
+                  >
+                    {sideName}の校正を{change.redo ? "やり直す" : "元に戻す"}
+                  </button>
+                )}
                 {s.phase === 0 && !stale && (
                   <Backup
                     key={s.layout}

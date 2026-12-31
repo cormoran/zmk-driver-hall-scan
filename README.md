@@ -83,7 +83,7 @@ single-ended ADC input and an inclusive address range. Columns follow
 ascending addresses, then child order, skipping children outside their range.
 
 On the scanner, `wait-period-press` overrides `poll-ms`. Set
-`wait-period-idle` to increase the delay between frames after one second
+`wait-period-idle` to increase the target scan period after one second
 at rest. Longer idle intervals increase the first press latency.
 
 ## Tune travel and Rapid Trigger
@@ -133,7 +133,17 @@ through ZMK's behavior API. It does not occupy a keymap or combo position.
 For example, bind A in the keymap and set its primary threshold to 40%.
 Add Left Shift at 20% to press Shift first. Set the extra threshold to 70%
 to activate it after A instead. Both actions remain active at full travel.
-Typing at the first threshold takes effect immediately.
+Typing at the first threshold takes effect immediately in this default mode.
+
+For a single action per stroke, enable **浅押しと深押しのどちらか一方だけ発動**
+on a key with an extra binding. Set the decision window to 1–250 ms.
+For example, with A at 25%, B at 75% and a 60 ms window, reaching 75%
+within 60 ms of crossing 25% selects B alone. Otherwise A fires at the
+deadline or on earlier release. Once selected, the action cannot switch
+until travel returns below the shallow release point. The lower threshold
+can belong to either binding. Rapid Trigger applies to a selected primary.
+A measurement fault cancels a pending tap. Set `Extra.exclusive_ms` to 0
+to restore independent contacts.
 
 Upgrade both halves and the web app together. Remove the old second row
 from the layout, transform and keymap. Reset any saved Studio keymap that
@@ -264,6 +274,19 @@ profile.
    active layout via Zephyr settings. Storage must be enabled on each MCU.
    **キャンセル** and the three-minute timeout discard the draft.
 
+The panel shows peak-to-peak release noise in raw ADC counts. This
+includes isolated spikes that the stability check can tolerate. Check
+the per-key status for drift, saturation, a suspected held switch, missing
+samples or insufficient travel after quantization. After replacing a switch
+with different endpoints, clear the old pair before recalibrating.
+
+When only some keys have valid endpoints, **測定できたキーだけ保存**
+commits those keys in one write and keeps the previous values of the others.
+Required calibration still blocks the half until every key is ready.
+Use **元に戻す** or **やり直す** for the last matching change on each half.
+History is local to the browser session. The controls require fresh
+readings with matching layout, operation token and stored values.
+
 To recalibrate just one key, select it in **生 ADC・校正**, click
 **このキーだけ再校正**, wait for release measurement, then bottom out that
 key and click **保存**. Only that key needs to pass calibration. Magnetic
@@ -295,8 +318,9 @@ keys on that half. Check for sensor saturation within the ADC range manually.
 
 Measure the time for the sensor output to settle and for the bus to return
 to high impedance. Adjust `settle-us` and `release-us` on the sleep-chain node.
-The initial 10 µs and 3 µs values are provisional. The scanner waits
-`poll-ms` (2 ms by default) after each frame.
+The initial 10 µs and 3 µs values are provisional. The scanner targets
+`poll-ms` (2 ms by default) between frame starts. It counts ADC and processing
+time toward the period and yields for at least one tick on overrun.
 
 ## Adjust thresholds and monitor travel
 
@@ -311,17 +335,20 @@ actions release below their threshold minus the configured hysteresis
 
 Hall Studio enables the custom-settings dependency. It stores only configured
 keys in a shared pool. A primary or polarity override (or both) uses 2 bytes. An extra binding uses
-13 bytes including both parameters and the optional primary override. Clearing
+13 bytes including both parameters and the optional primary override,
+or 14 with an exclusive window. Clearing
 a key frees its payload. The global setting uses one byte by default and two with explicit polarity. The
 pool reserves a fixed RAM budget (`CONFIG_ZMK_HALL_POOL_SIZE`, default 320
-bytes). Increase this to 1042 for 80 extra bindings and the global setting.
+bytes). Use 1292 for 80 exclusive bindings, 80 Rapid Trigger overrides and both global settings.
 The sizes exclude descriptor, page and flash metadata. Calibration is separate.
 
 The central saves changes when persistent storage is available. The peripheral
 starts with defaults and applies the central's settings after synchronization.
 
 When starting the monitor, choose a separate reporting threshold. While a key
-meets or exceeds it, the firmware reports travel about every 50 ms. Set it to
+meets or exceeds it, the firmware reports travel and current contact states (primary and extra).
+Choose a period of 25–250 ms (default 50 ms). The split link has a 50 ms
+minimum period. A tap shorter than one period may fall between reports. Set it to
 0% to show all keys. When the last key drops below the threshold, the firmware
 sends one clearing update. Monitoring expires within about 10 seconds of the
 last renewal from the browser. The firmware does not store travel reports.
@@ -355,3 +382,10 @@ its vendor event type, row/column encoding and height convention.
 Copyright (c) 2025 cr3eperall. The [original MIT license and copyright
 notice](LICENSES/zmk-feature-hall-effect.txt) are included with this module.
 Hall Scan is distributed under the [MIT license](LICENSE).
+
+Thanks also to [pukuhei / LiTomNoa](https://github.com/pukuhei/LiTomNoa/tree/438f6e2b7b22017d96196a3da57372b386f3fc07/modules/zmk-driver-kscan-he)
+for the calibration diagnostics, exclusive press timing and live monitoring
+ideas, and to [gohanda11 / zmk-driver-kscan-he](https://github.com/gohanda11/zmk-driver-kscan-he/tree/b4a37e270e33d272c5d8da8598f7d8676a00eb1e)
+for the underlying Hall scanner reference. See the original MIT notices
+for [pukuhei](LICENSES/LiTomNoa.txt) and [gohanda11](LICENSES/zmk-driver-kscan-he.txt).
+Hall Scan keeps its own single [Studio protocol](proto/cormoran/hall/hall.proto).

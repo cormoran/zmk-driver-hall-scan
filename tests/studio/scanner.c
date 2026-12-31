@@ -229,6 +229,20 @@ static int exercise(void) {
     if (bank.rapid[0] || bank.rapid[1] != 0x34 || hall_tuning_set(1, NULL) ||
         hall_tuning_set(0, &(struct hall_tuning)HALL_TUNING_DEFAULT))
         errors++;
+    struct hall_setting choice = {
+        .extra = 70,
+        .behavior_id = zmk_behavior_get_local_id(DEVICE_DT_NAME(DT_NODELABEL(hall_move))),
+        .param1 = 3,
+        .param2 = HALL_X_POS};
+    if (hall_set(80, choice) || hall_test_used() != 13)
+        errors++;
+    choice.exclusive_ms = 40;
+    if (hall_set(80, choice) || hall_test_used() != 14 || hall_read(80).exclusive_ms != 40)
+        errors++;
+    hall_tuning_export(&bank);
+    if (bank.exclusive_ms[39] != 40 || hall_set(80, (struct hall_setting){0}) || hall_test_used())
+        errors++;
+    printk("Hall event exclusive storage %s\n", errors ? "failed" : "passed");
     if (!device_is_ready(dev) || hall_level(1000, 1000, 1063, 64) != HALL_FAULT ||
         hall_level(1000, 1000, 1064, 64) != 0 || hall_level(0, 1000, 2000, 64) != HALL_FAULT ||
         hall_level(2001, 1000, 2000, 64) != 100 || hall_level(3001, 3000, 2000, 64) != 0 ||

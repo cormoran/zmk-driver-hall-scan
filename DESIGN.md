@@ -15,11 +15,12 @@ The scanner maps the active transform's row 0 to Studio positions.
 C. Key 0 controls the global default (25%). Keys 1..40 are central and
 41..80 peripheral. The central stores sparse pages in a private shared
 custom-settings pool. A two-byte record contains a key ID and optional
-primary threshold (zero inherits). A high bit on the ID adds an extra
+primary threshold (zero inherits). The high bit of the primary byte flags an appended exclusive window.
+A high bit on the ID adds an extra
 threshold, a little-endian 16-bit ZMK behavior ID and two 32-bit parameters.
 Absence of a record means full inheritance. IDs 1–80 retain their original
 meaning. IDs above 80 encode an explicit polarity and a page-local key slot.
-The global primary byte can be followed by a polarity byte. The Hc3 relay
+The global primary byte can be followed by a polarity byte. The Hc4 relay
 packs two 7-bit thresholds and a 2-bit polarity per switch. Update both
 halves together. The secured Hall RPC validates
 bindings and rejects edits to held extra actions. The peripheral receives
@@ -37,8 +38,8 @@ persistence. Stream acknowledges enabled and floor for both halves.
 Invalid or missing operations return ErrorResponse with a negative errno.
 Require distinct thresholds in 3..100. STREAM uses an independent inclusive
 0..100 floor and a renewable 10 s lease. Each notification is one half's
-snapshot (0..100 percent, 254 fault, 255 below floor) at 20 Hz when active,
-including one clearing snapshot on release. Bound packets to 40 keys and
+snapshot (0..100 percent, 254 fault, 255 below floor) every 25–250 ms when active (50 ms by default),
+including packed two-bit contact states and one clearing snapshot on release. Bound packets to 40 keys and
 require RX/TX >= 128. No devices means empty telemetry. Web UI edits one
 key, restores inheritance and renders live bars.
 
@@ -51,7 +52,7 @@ Snapshot.pending_key identifies the first missing zero or required record.
 
 D. Diagnostics uses a separate 10 s lease. The browser briefly requests
 positions_only pages on connection, then subscribes to measurements only
-while the ADC panel is open. Each side cycles through up to six sensors
+while the ADC panel is open. Each side cycles through up to four sensors
 per 60 ms page. Snapshot.sensors consists of little-endian 16-bit sample,
 release and bottom codes, followed by one byte each for position,
 saved flag, travel, fault and both stored 8-bit bins. Position 255 means unmapped. Snapshot.count
@@ -128,3 +129,16 @@ Optional vendor HE events use row/column codes and remaining height.
 An address-line ADC multiplexer is a separate backend. Idle polling is
 opt-in. Pointer output supports vertical and horizontal scrolling.
 Test the public native scanner, host math, split, RPC, and web paths.
+
+## Calibration feedback and exclusive presses
+
+Keep one secured cormoran__hall subsystem and one hall.proto. Extend Extra
+with exclusive_ms (0 keeps independent contacts, 1–250 ms enables a deferred
+choice between two thresholds). Carry timing in the tuning relay, storing
+it only for configured extra bindings. A short shallow tap still fires.
+Faults and calibration cancel a pending decision. Keep percentages and
+the one-position keymap. Expose release-window noise and per-key rejection
+reasons on diagnostic pages. Allow explicit partial saves without replacing
+bad keys or weakening the required calibration gate. Keep undo and redo in
+the Web client, scoped to a verified half and layout. Measure the period
+from frame start. Credit the LiTomNoa and gohanda11 reference drivers.

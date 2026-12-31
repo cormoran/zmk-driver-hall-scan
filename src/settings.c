@@ -24,14 +24,14 @@ static inline bool valid_tuning(const struct hall_tuning *t) {
 
 /* Pages share one pool. The page limit bounds stack usage and the size of
  * an individual settings write, not the amount reserved for a key. */
-#if CONFIG_ZMK_CUSTOM_SETTINGS_LARGE_VALUE_MAX_SIZE >= 130
+#if CONFIG_ZMK_CUSTOM_SETTINGS_LARGE_VALUE_MAX_SIZE >= 140
 #define PAGE_KEYS 10
 #define PAGES 8
 #else
 #define PAGE_KEYS 4
 #define PAGES 20
 #endif
-#define PAGE_BYTES (13 * PAGE_KEYS)
+#define PAGE_BYTES (14 * PAGE_KEYS)
 #define HALL_EMPTY ((struct zmk_custom_setting_value){.type = ZMK_CUSTOM_SETTING_VALUE_TYPE_BYTES})
 ZMK_CUSTOM_SETTING_LARGE_POOL_DEFINE(hall_pool, CONFIG_ZMK_HALL_POOL_SIZE);
 #define HALL_PAGE(n, _)                                                                            \
@@ -83,7 +83,11 @@ struct page {
     uint8_t bytes[PAGE_BYTES];
     size_t len;
 };
-static int width(const uint8_t *p) { return (*p & 128) ? 13 : 2; }
+// A normal extra uses 13 bytes. Bit 7 of the primary threshold signals
+// one trailing decision-window byte only for an exclusive binding.
+static bool has_extra(const uint8_t *p) { return p[0] & 128; }
+static uint8_t primary(const uint8_t *p) { return p[1] & 127; }
+static int width(const uint8_t *p) { return has_extra(p) ? (p[1] & 128 ? 14 : 13) : 2; }
 static int load_page(int index, struct page *page) {
     int rc = zmk_custom_setting_read_into(pages[index], page->bytes, sizeof(page->bytes),
                                           &page->len, NULL);
@@ -94,8 +98,10 @@ static int load_page(int index, struct page *page) {
         uint8_t *p = page->bytes + i;
         int key = key_index(index, p[0]);
         if (polarity(p[0]) > HALL_AUTOMATIC || key < 0 || key / PAGE_KEYS != index ||
-            i + width(p) > page->len || (seen & BIT(key % PAGE_KEYS)) || (p[1] && !valid(p[1])) ||
-            (width(p) == 13 ? !valid(p[2]) || p[2] == p[1] : !p[1] && !polarity(p[0])))
+            i + 2 > page->len || i + width(p) > page->len || (seen & BIT(key % PAGE_KEYS)) ||
+            (primary(p) && !valid(primary(p))) ||
+            (has_extra(p) ? !valid(p[2]) || p[2] == primary(p) : !p[1] && !polarity(p[0])) ||
+            ((p[1] & 128) && (!has_extra(p) || !p[13] || p[13] > 250)))
             return -EINVAL;
         seen |= BIT(key % PAGE_KEYS);
         i += width(p);
@@ -121,9 +127,10 @@ struct hall_setting hall_read(uint8_t key) {
     if (i == page.len)
         return s;
     const uint8_t *p = page.bytes + i;
-    s.primary = p[1];
+    s.primary = primary(p);
     s.polarity = polarity(p[0]);
-    if (width(p) == 13) {
+    if (has_extra(p)) {
+        s.exclusive_ms = width(p) == 14 ? p[13] : 0;
         s.extra = p[2];
         s.behavior_id = sys_get_le16(p + 3);
         s.param1 = sys_get_le32(p + 5);
@@ -286,13 +293,25 @@ static void tuning_bank(struct hall_tuning *out, int bank) {
         for (size_t i = 0; i < page.len; i += 2)
             out->rapid[page.bytes[i] - 1 - bank * HALL_KEYS] = page.bytes[i + 1];
     }
+    for (int j = 0; j < HALL_KEYS / PAGE_KEYS; j++) {
+        int index = bank * (HALL_KEYS / PAGE_KEYS) + j;
+        if (load_page(index, &page))
+            continue;
+        for (size_t i = 0; i < page.len;) {
+            const uint8_t *p = page.bytes + i;
+            if (width(p) == 14)
+                out->exclusive_ms[key_index(index, *p) - bank * HALL_KEYS] = p[13];
+            i += width(p);
+        }
+    }
 }
 
 void hall_tuning_read(struct hall_tuning *out) { tuning_bank(out, 0); }
 void hall_tuning_export(struct hall_tuning *out) { tuning_bank(out, 1); }
 
 static int update(uint32_t key, struct hall_setting s) {
-    if (s.polarity > HALL_AUTOMATIC || key > 2 * HALL_KEYS || (s.primary && !valid(s.primary)))
+    if (s.exclusive_ms > 250 || (s.exclusive_ms && !s.extra) || s.polarity > HALL_AUTOMATIC ||
+        key > 2 * HALL_KEYS || (s.primary && !valid(s.primary)))
         return -EINVAL;
     struct page page;
     if (!key) {
@@ -304,7 +323,7 @@ static int update(uint32_t key, struct hall_setting s) {
                 return rc;
             for (size_t i = 0; i < page.len;) {
                 const uint8_t *p = page.bytes + i;
-                if (width(p) == 13 && !p[1] && p[2] == s.primary)
+                if (has_extra(p) && !primary(p) && p[2] == s.primary)
                     return -EEXIST;
                 i += width(p);
             }
@@ -338,7 +357,9 @@ static int update(uint32_t key, struct hall_setting s) {
         uint8_t id =
             s.polarity ? LAST_KEY + 1 + (s.polarity - 1) * PAGE_KEYS + (key - 1) % PAGE_KEYS : key;
         p[0] = id | (s.extra ? 128 : 0);
-        p[1] = s.primary;
+        p[1] = s.primary | (s.exclusive_ms ? 128 : 0);
+        if (s.exclusive_ms)
+            p[13] = s.exclusive_ms;
         if (s.extra) {
             p[2] = s.extra;
             sys_put_le16(s.behavior_id, p + 3);
@@ -400,8 +421,9 @@ void hall_thresholds(struct hall_pair *out) {
         for (size_t i = 0; i < page.len;) {
             uint8_t *p = page.bytes + i;
             uint8_t mode = polarity(p[0]);
-            out[key_index(j, p[0])] = (struct hall_pair){
-                p[1] ? p[1] : d.primary, width(p) == 13 ? p[2] : 0, mode ? mode : d.polarity};
+            out[key_index(j, p[0])] =
+                (struct hall_pair){primary(p) ? primary(p) : d.primary, has_extra(p) ? p[2] : 0,
+                                   mode ? mode : d.polarity};
             i += width(p);
         }
     }
@@ -415,7 +437,7 @@ void hall_tuning_import(const struct hall_tuning *profile) {
     if (!valid_tuning(profile))
         return;
     for (int i = 0; i < HALL_KEYS; i++)
-        if (!valid_rapid(profile->rapid[i]))
+        if (!valid_rapid(profile->rapid[i]) || profile->exclusive_ms[i] > 250)
             return;
     k_spinlock_key_t k = k_spin_lock(&lock);
     remote_tuning = *profile;

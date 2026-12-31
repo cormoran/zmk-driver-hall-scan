@@ -5,6 +5,16 @@
 #include <string.h>
 
 enum hall_phase { IDLE, STARTUP, RELEASE, CAPTURE };
+// Ordered wire values in Snapshot.status, one byte per sensor.
+enum hall_cal_status {
+    CAL_UNKNOWN,
+    CAL_STABLE,
+    CAL_UNSTABLE,
+    CAL_RAIL,
+    CAL_RANGE,
+    CAL_NO_SAMPLES,
+    CAL_NO_SPAN,
+};
 struct endpoints {
     uint16_t up, down;
 };
@@ -15,7 +25,7 @@ struct measurement {
     uint8_t low_block, high_block;
     uint32_t quiet;
     uint16_t previous;
-    bool clipped;
+    bool clipped, observed;
 };
 struct calibration {
     struct endpoints live[HALL_KEYS], draft[HALL_KEYS];
@@ -30,6 +40,8 @@ struct calibration {
     uint8_t target; // Local column plus one, or zero for all.
     bool saved[HALL_KEYS], zeroed[HALL_KEYS];
     uint8_t polarity[HALL_KEYS];
+    uint16_t noise[HALL_KEYS];
+    uint8_t status[HALL_KEYS];
 };
 
 static inline void begin_window(struct calibration *c, enum hall_phase phase, uint32_t now) {
@@ -37,6 +49,10 @@ static inline void begin_window(struct calibration *c, enum hall_phase phase, ui
         c->target = 0;
     if (phase == STARTUP)
         memset(c->zeroed, 0, sizeof(c->zeroed));
+    if (phase == STARTUP || phase == RELEASE)
+        for (int i = 0; i < c->count; i++)
+            if (!c->target || c->target == i + 1)
+                c->noise[i] = c->status[i] = 0;
     c->phase = phase;
     c->started = now;
     memset(c->frames, 0, sizeof(c->frames));
@@ -113,13 +129,14 @@ static inline void observe_release(struct measurement *m, unsigned block, uint16
     m->sums[block] += x;
     if (!x || x >= 4095)
         m->clipped = true;
-    if (!m->low || x <= m->low) {
+    if (!m->observed || x <= m->low) {
         m->next_low = m->low;
         m->low = x;
         m->low_block = block;
     } else if (!m->next_low || x < m->next_low) {
         m->next_low = x;
     }
+    m->observed = true;
     if (x >= m->high) {
         m->next_high = m->high;
         m->high = x;
@@ -175,7 +192,7 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
             block = RELEASE_BLOCKS - 1;
         c->frames[block]++;
     }
-    bool ok = true;
+    bool any = false;
     for (int i = 0; i < c->count; i++) {
         if (c->phase >= RELEASE && c->target && c->target != i + 1)
             continue;
@@ -187,27 +204,45 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
             if (!finish)
                 continue;
             int up = release_zero(c, m);
+            c->noise[i] = m->high - m->low;
+            c->status[i] = up ? CAL_STABLE : m->clipped ? CAL_RAIL : CAL_UNSTABLE;
+            if (!up && !m->clipped)
+                for (int b = 0; b < RELEASE_BLOCKS; b++)
+                    if (!c->frames[b])
+                        c->status[i] = CAL_NO_SAMPLES;
+            // A held key near or past its saved bottom cannot establish a new
+            // zero. Manual capture without a saved profile can replace the
+            // hardware defaults even if the direction or span is different.
+            bool same_direction = (live->down > live->up) == (live->down > up);
+            bool enough_span = valid_range((struct endpoints){up, live->down}, c->span);
+            if (up && ((c->saved[i] && !same_direction) ||
+                       (!enough_span && (c->saved[i] || c->phase != RELEASE)))) {
+                c->status[i] = CAL_RANGE;
+                up = 0;
+            }
             if (c->phase == STARTUP || retry) {
-                // Never reverse a saved direction by mistaking a held key
-                // near or beyond its bottom endpoint for a released switch.
-                bool same_direction = (live->down > live->up) == (live->down > up);
-                if (up && (!c->saved[i] || same_direction) &&
-                    valid_range((struct endpoints){up, live->down}, c->span)) {
+                if (up) {
                     live->up = up;
                     c->zeroed[i] = true;
                 }
                 *m = (struct measurement){0};
             } else {
-                if (!up && ok) {
+                if (!up && !c->failed) {
                     c->failed_rail = m->clipped;
                     c->failed = i + 1;
-                    ok = false;
                 }
                 draft->up = up;
+                any |= up != 0;
             }
         } else if (c->phase == CAPTURE) {
-            if (!x || x >= 4095)
+            if (!draft->up || m->clipped)
+                continue;
+            if (!x || x >= 4095) {
                 m->clipped = true;
+                c->status[i] = CAL_RAIL;
+                draft->down = 0;
+                continue;
+            }
             // Invalidate a peak if the user switched direction during capture.
             if (draft->down && !matches_polarity(c->polarity[i], draft->down - draft->up))
                 draft->down = 0;
@@ -235,13 +270,19 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
     if (finish) {
         memset(c->frames, 0, sizeof(c->frames));
         c->started = now;
-        c->phase = c->phase == RELEASE && ok ? CAPTURE : IDLE;
-        if (c->phase == IDLE) {
+        if (c->phase == RELEASE && any) {
+            c->failed = 0; // Mixed batches report failures in the per-key status.
+            c->phase = CAPTURE;
+        } else {
+            bool failed_release = c->phase == RELEASE;
+            c->phase = IDLE;
             c->target = 0;
             // Failed manual measurements must not leak into a startup retry.
-            if (!ok)
+            if (failed_release) {
                 memset(c->keys, 0, sizeof(c->keys));
+                return false;
+            }
         }
     }
-    return ok;
+    return true;
 }

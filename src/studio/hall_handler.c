@@ -113,6 +113,7 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
             s.behavior_id = set->extra.behavior_id;
             s.param1 = set->extra.param1;
             s.param2 = set->extra.param2;
+            s.exclusive_ms = set->extra.exclusive_ms;
         }
         rc = hall_set(key, s);
         reply->which_response_type = cormoran_hall_Response_set_tag;
@@ -129,10 +130,12 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
         break;
     case cormoran_hall_Request_stream_tag: {
         const cormoran_hall_StreamRequest *stream = &req->request_type.stream;
-        if (stream->floor > 100) {
+        uint32_t interval = stream->interval_ms ? stream->interval_ms : 50;
+        if (stream->floor > 100 || interval < 25 || interval > 250) {
             return -EINVAL;
         }
-        hall_stream(stream->enabled, stream->floor);
+        hall_stream(stream->enabled, stream->floor, interval);
+        reply->response_type.stream.interval_ms = interval;
         reply->which_response_type = cormoran_hall_Response_stream_tag;
         reply->response_type.stream.enabled = stream->enabled;
         reply->response_type.stream.floor = stream->floor;
@@ -165,7 +168,8 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
     }
     case cormoran_hall_Request_save_calibration_tag:
         reply->which_response_type = cormoran_hall_Response_save_calibration_tag;
-        return hall_command(SAVE, req->request_type.save_calibration.first_key, false);
+        return hall_command(req->request_type.save_calibration.partial ? SAVE_PARTIAL : SAVE,
+                            req->request_type.save_calibration.first_key, false);
     case cormoran_hall_Request_cancel_calibration_tag:
         reply->which_response_type = cormoran_hall_Response_cancel_calibration_tag;
         return hall_command(CANCEL, req->request_type.cancel_calibration.first_key, false);
@@ -188,7 +192,8 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
         out->extra = (cormoran_hall_Extra){.threshold = s.extra,
                                            .behavior_id = s.behavior_id,
                                            .param1 = s.param1,
-                                           .param2 = s.param2};
+                                           .param2 = s.param2,
+                                           .exclusive_ms = s.exclusive_ms};
     out->persistent = IS_ENABLED(CONFIG_SETTINGS) && !IS_ENABLED(CONFIG_SETTINGS_NONE);
     return 0;
 }
@@ -243,15 +248,21 @@ void hall_send_page(const struct hall_page *page) {
     memcpy(snapshot.sensors.bytes, page->records, snapshot.sensors.size);
     snapshot.filtered.size = page->size * sizeof(uint16_t);
     memcpy(snapshot.filtered.bytes, page->filtered, snapshot.filtered.size);
+    snapshot.noise.size = page->size * sizeof(uint16_t);
+    memcpy(snapshot.noise.bytes, page->noise, snapshot.noise.size);
+    snapshot.status.size = page->size;
+    memcpy(snapshot.status.bytes, page->status, page->size);
     notify(&snapshot);
 }
 
-void hall_notify(uint8_t first_key, const uint8_t *levels, uint8_t count) {
+void hall_notify(uint8_t first_key, const uint8_t *levels, const uint8_t *contacts, uint8_t count) {
     if (count > HALL_KEYS ||
         zmk_studio_core_get_lock_state() != ZMK_STUDIO_CORE_LOCK_STATE_UNLOCKED) {
         return;
     }
     cormoran_hall_Snapshot snapshot = {.first_key = first_key};
+    snapshot.contacts.size = (count + 3) / 4;
+    memcpy(snapshot.contacts.bytes, contacts, snapshot.contacts.size);
     snapshot.levels.size = count;
     memcpy(snapshot.levels.bytes, levels, count);
     notify(&snapshot);

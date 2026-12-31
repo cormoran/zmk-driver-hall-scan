@@ -19,7 +19,7 @@ struct hall_pair {
 
 struct hall_pair hall_get(uint8_t key);
 struct hall_setting {
-    uint32_t primary, extra, behavior_id, param1, param2, polarity;
+    uint32_t primary, extra, behavior_id, param1, param2, polarity, exclusive_ms;
 };
 struct hall_setting hall_read(uint8_t key);
 int hall_set(uint32_t key, struct hall_setting setting);
@@ -27,7 +27,7 @@ void hall_extra(uint8_t column, bool pressed);
 void hall_invoke(uint8_t key, uint8_t source, bool pressed);
 void hall_thresholds(struct hall_pair *out);
 void hall_import(const struct hall_pair *pairs);
-void hall_publish(const uint8_t *levels, uint8_t count);
-void hall_stream(bool enabled, uint8_t floor);
+void hall_publish(const uint8_t *levels, const uint8_t *stages, uint8_t count);
+void hall_stream(bool enabled, uint8_t floor, uint8_t interval);
 void hall_sync(void);
-void hall_notify(uint8_t first_key, const uint8_t *levels, uint8_t count);
+void hall_notify(uint8_t first_key, const uint8_t *levels, const uint8_t *contacts, uint8_t count);

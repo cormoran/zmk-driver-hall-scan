@@ -38,6 +38,43 @@ static inline bool update_profile(struct hall_profile *record, uint8_t count, in
     return true;
 }
 
+// A peak can meet min-span in raw counts yet fall short after binning.
+// Use the same eligibility rule in diagnostics and when staging flash writes.
+static inline uint8_t calibration_status(const struct calibration *c, int i) {
+    if (c->phase != CAPTURE || (c->target && c->target != i + 1) || c->status[i] != CAL_STABLE)
+        return c->status[i];
+    struct endpoints p = c->draft[i];
+    if (!valid_range(p, c->span) || !matches_polarity(c->polarity[i], p.down - p.up) ||
+        !valid_range(decode_codes(encode_codes(p)), c->span))
+        return CAL_NO_SPAN;
+    return CAL_STABLE;
+}
+
+// Stage a single atomic write, retaining both stored and running values of
+// unselected keys. A zero mask means no save is permitted.
+static inline uint64_t stage_capture(const struct calibration *c, bool partial,
+                                     struct hall_profile *record) {
+    if (c->phase != CAPTURE || (partial && c->target))
+        return 0;
+    uint64_t mask = 0;
+    for (int i = 0; i < c->count; i++) {
+        if (c->target && c->target != i + 1)
+            continue;
+        if (calibration_status(c, i) == CAL_STABLE)
+            mask |= UINT64_C(1) << i;
+        else if (!partial)
+            return 0;
+    }
+    if (!mask)
+        return 0;
+    if (record->count != c->count)
+        *record = (struct hall_profile){.version = 2, .count = c->count};
+    for (int i = 0; i < c->count; i++)
+        if (mask & (UINT64_C(1) << i))
+            record->keys[i] = encode_codes(c->draft[i]);
+    return mask;
+}
+
 static inline size_t profile_size(uint8_t count) { return 2 + count * sizeof(struct hall_codes); }
 
 static inline bool decode_profile(struct hall_profile *out, const uint8_t *data, size_t len) {

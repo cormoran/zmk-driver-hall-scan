@@ -306,6 +306,9 @@ it("merges snapshots, clears released keys, renews only while monitoring", async
     fireEvent.change(screen.getByLabelText("通知する押し込み量"), {
       target: { value: "20" },
     });
+    fireEvent.change(screen.getByLabelText("通知間隔"), {
+      target: { value: "100" },
+    });
     fireEvent.click(screen.getByText("通知を開始"));
     await screen.findByText("通知を停止");
     expect(requests.at(-1)).toMatchObject({
@@ -313,6 +316,7 @@ it("merges snapshots, clears released keys, renews only while monitoring", async
       value: {
         enabled: true,
         floor: 20,
+        intervalMs: 100,
       },
     });
     const send = (firstKey: number, ...levels: number[]) =>
@@ -322,6 +326,7 @@ it("merges snapshots, clears released keys, renews only while monitoring", async
             Snapshot.create({
               firstKey,
               levels: Uint8Array.from(levels),
+              contacts: Uint8Array.of(firstKey === 1 ? 1 : 3),
             })
           ).finish(),
         })
@@ -329,6 +334,7 @@ it("merges snapshots, clears released keys, renews only while monitoring", async
     send(1, 20, 255);
     send(41, 95, 254);
     expect(screen.getByText("20%")).toBeVisible();
+    expect(screen.getByText("標準＋追加")).toBeVisible();
     expect(screen.getByText("95%")).toBeVisible();
     expect(screen.getByText(/校正・配線/)).toBeVisible();
     send(1, 255, 255);
@@ -366,7 +372,10 @@ it("reports firmware errors", async () => {
 
 it("rejects a stream acknowledgement in place of a get response", async () => {
   setup(false, {
-    responseType: { $case: "stream", value: { enabled: true, floor: 10 } },
+    responseType: {
+      $case: "stream",
+      value: { enabled: true, floor: 10, intervalMs: 50 },
+    },
   });
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "応答が一致しません"
@@ -423,7 +432,7 @@ it("maps the peripheral through Studio and displays live depth and calibration",
   await waitFor(() =>
     expect(requests).toContainEqual({
       $case: "saveCalibration",
-      value: { firstKey: 41 },
+      value: { firstKey: 41, partial: false },
     })
   );
 });
@@ -451,6 +460,13 @@ it("adds an earlier behavior without pinning the inherited primary", async () =>
   fireEvent.change(screen.getByLabelText("追加閾値"), {
     target: { value: "15" },
   });
+  fireEvent.click(
+    screen.getByLabelText("浅押しと深押しのどちらか一方だけ発動")
+  );
+  fireEvent.change(screen.getByLabelText("深押しの判定時間"), {
+    target: { value: "80" },
+  });
+  expect(screen.getByText(/標準動作のみ発動/)).toBeVisible();
   fireEvent.click(screen.getByText("個別に適用"));
   await screen.findByText("設定を反映しました");
   expect(requests.at(-1)).toMatchObject({
@@ -458,7 +474,13 @@ it("adds an earlier behavior without pinning the inherited primary", async () =>
     value: {
       key: 1,
       primary: 0,
-      extra: { threshold: 15, behaviorId: 12, param1: 0x70004, param2: 0 },
+      extra: {
+        threshold: 15,
+        exclusiveMs: 80,
+        behaviorId: 12,
+        param1: 0x70004,
+        param2: 0,
+      },
     },
   });
 });
@@ -605,6 +627,84 @@ it("keeps stored and compensated readings separate and waits for the correct hal
   expect(screen.getByText("保存結果を待っています")).toBeVisible();
   send(41, req.value.token);
   expect(await screen.findByText("校正値を保存しました")).toBeVisible();
+});
+
+it("shows per-key release noise, saves only confirmed peaks and guards undo by half, profile and token", async () => {
+  const { requests, callback } = setup(false, undefined, true);
+  await screen.findByText("Test layout");
+  fireEvent.click(screen.getByText("生 ADC・校正"));
+  const send = (phase: number, up: number, token = 0, firstKey = 41) =>
+    act(() =>
+      callback("custom")({
+        payload: Snapshot.encode(
+          Snapshot.create({
+            firstKey,
+            token,
+            count: 2,
+            phase,
+            minSpan: 64,
+            sensors: Uint8Array.of(
+              220,
+              5,
+              232,
+              3,
+              184,
+              11,
+              0,
+              1,
+              25,
+              0,
+              up,
+              187,
+              220,
+              5,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              254,
+              1,
+              0,
+              0
+            ),
+            noise: Uint8Array.of(12, 0, 10, 1),
+            status: Uint8Array.of(1, 2),
+          })
+        ).finish(),
+      })
+    );
+  send(3, 60);
+  expect(screen.getByText(/変動が大きすぎます.*266 ADC/)).toBeVisible();
+  expect(screen.getByText("保存")).toBeDisabled();
+  fireEvent.click(screen.getByText("測定できたキーだけ保存"));
+  await waitFor(() =>
+    expect(requests).toContainEqual({
+      $case: "saveCalibration",
+      value: { firstKey: 41, partial: true },
+    })
+  );
+  send(0, 62, 0, 1);
+  expect(screen.queryByText(/校正を元に戻す/)).toBeNull();
+  send(0, 62);
+  await waitFor(() =>
+    expect(screen.getByText("子機の校正を元に戻す")).toBeEnabled()
+  );
+  fireEvent.click(screen.getByText("子機の校正を元に戻す"));
+  const edit = () =>
+    requests.filter((r) => r.$case === "setCalibration").at(-1)!.value;
+  expect(edit().key).toBe(41);
+  expect([...edit().endpoints]).toEqual([60, 187]);
+  send(0, 60, edit().token, 1);
+  expect(screen.queryByText(/校正をやり直す/)).toBeNull();
+  send(0, 60, edit().token);
+  fireEvent.click(screen.getByText("子機の校正をやり直す"));
+  expect([...edit().endpoints]).toEqual([62, 187]);
+  send(0, 62, edit().token);
+  expect(screen.getByText("子機の校正を元に戻す")).toBeVisible();
+  send(0, 63, edit().token);
+  expect(screen.queryByText(/校正を元に戻す/)).toBeNull();
 });
 
 it("loads once on expansion and validates travel, curve and independent Rapid Trigger overrides", async () => {

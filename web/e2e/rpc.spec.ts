@@ -59,6 +59,7 @@ test("Studio reads, overrides and restores a Hall key", async ({
   await page.getByRole("button", { name: "共通設定に戻す" }).click();
   await expect(page.getByLabel("標準閾値", { exact: true })).toHaveValue("25");
   await expect(page.getByLabel("磁気スイッチの極性")).toHaveValue("0");
+  await page.getByLabel("通知間隔").selectOption("100");
   await page.getByRole("button", { name: "通知を開始" }).click();
   await page.getByRole("button", { name: "通知を停止" }).click();
   await expect(page.getByText("通知はオフです")).toBeVisible();
@@ -70,6 +71,10 @@ test("Studio reads, overrides and restores a Hall key", async ({
   await page.getByLabel("底打ち値を編集").fill("2700");
   await page.getByRole("button", { name: "このキーを保存" }).click();
   await expect(page.getByText("校正値を保存しました")).toBeVisible();
+  await expect(page.getByLabel("底打ち値を編集")).toHaveValue("2696");
+  await page.getByRole("button", { name: "親機の校正を元に戻す" }).click();
+  await expect(page.getByLabel("離鍵値を編集")).toHaveValue("1000");
+  await page.getByRole("button", { name: "親機の校正をやり直す" }).click();
   await expect(page.getByLabel("底打ち値を編集")).toHaveValue("2696");
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "親機をエクスポート" }).click();

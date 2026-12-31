@@ -41,15 +41,21 @@ async function thresholds(
   return reply.value.thresholds;
 }
 
-async function stream(call: Call, enabled: boolean, floor: number) {
+async function stream(
+  call: Call,
+  enabled: boolean,
+  floor: number,
+  intervalMs: number
+) {
   const reply = await invoke(call, {
     $case: "stream",
-    value: { enabled, floor },
+    value: { enabled, floor, intervalMs },
   });
   if (
     reply.$case !== "stream" ||
     reply.value.enabled !== enabled ||
-    reply.value.floor !== floor
+    reply.value.floor !== floor ||
+    reply.value.intervalMs !== intervalMs
   )
     throw new Error("通知設定が一致しません。");
 }
@@ -414,6 +420,7 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
                             behaviorId: -1,
                             param1: 0,
                             param2: 0,
+                            exclusiveMs: 0,
                           }
                         : undefined,
                     });
@@ -496,6 +503,8 @@ function Monitor({
   select: (id: number) => void;
 }) {
   const subscribe = useContext(ZMKAppContext)?.onNotification;
+  const [intervalMs, setIntervalMs] = useState(50);
+  const [contacts, setContacts] = useState<Record<number, Uint8Array>>({});
   const [floor, setFloor] = useState(5);
   const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -512,17 +521,26 @@ function Monitor({
       callback: ({ payload }) => {
         if (cancelled) return;
         try {
-          const { firstKey, levels, sensors } = Snapshot.decode(payload);
+          const {
+            firstKey,
+            levels,
+            sensors,
+            contacts: bits,
+          } = Snapshot.decode(payload);
           if (sensors.length) return;
           if ((firstKey !== 1 && firstKey !== 41) || levels.length > 40) return;
+          setContacts((old) => ({ ...old, [firstKey]: bits }));
           update((old) => ({ ...old, [firstKey]: levels }));
           window.clearTimeout(stale.get(firstKey));
           stale.set(
             firstKey,
-            window.setTimeout(() => {
-              if (!cancelled)
-                update((old) => ({ ...old, [firstKey]: new Uint8Array() }));
-            }, 500)
+            window.setTimeout(
+              () => {
+                if (!cancelled)
+                  update((old) => ({ ...old, [firstKey]: new Uint8Array() }));
+              },
+              Math.max(500, 4 * intervalMs)
+            )
           );
         } catch {
           setError("通知データを読み取れませんでした。");
@@ -532,7 +550,7 @@ function Monitor({
     // Firmware ends the stream after 10 seconds without a renewal.
     const timer = window.setInterval(async () => {
       try {
-        await stream(call, true, floor);
+        await stream(call, true, floor, intervalMs);
       } catch (e) {
         if (!cancelled) {
           setActive(false);
@@ -547,13 +565,13 @@ function Monitor({
       stale.forEach((id) => window.clearTimeout(id));
       window.clearInterval(timer);
     };
-  }, [subscribe, index, call, active, floor, busy, update]);
+  }, [subscribe, index, call, active, floor, intervalMs, busy, update]);
 
   async function toggle() {
     setBusy(true);
     setError("");
     try {
-      await stream(call, !active, floor);
+      await stream(call, !active, floor, intervalMs);
       update({});
       setActive(!active);
     } catch (e) {
@@ -567,6 +585,24 @@ function Monitor({
   return (
     <section>
       <h2>入力モニター</h2>
+      <label>
+        通知間隔
+        <select
+          aria-label="通知間隔"
+          value={intervalMs}
+          disabled={active || busy}
+          onChange={(e) => setIntervalMs(Number(e.target.value))}
+        >
+          {[25, 50, 100, 250].map((n) => (
+            <option key={n} value={n}>
+              {n} ms
+            </option>
+          ))}
+        </select>
+      </label>
+      {intervalMs < 50 && (
+        <p className="note">子機の測定値は最短 50 ms 間隔で更新します。</p>
+      )}
       <label>
         通知する押し込み量<strong>{floor}% 以上</strong>
         <input
@@ -598,6 +634,11 @@ function Monitor({
               Array.from(values, (value, i) => {
                 const id = Number(start) + i;
                 if (value === 255) return null;
+                const packed = contacts[Number(start)]?.[i >> 2];
+                const state =
+                  packed === undefined
+                    ? undefined
+                    : (packed >> (2 * (i % 4))) & 3;
                 return (
                   <button key={id} className="level" onClick={() => select(id)}>
                     キー {id}
@@ -607,6 +648,11 @@ function Monitor({
                       <>
                         <meter min={0} max={100} value={value} />
                         <b>{value}%</b>
+                        {state !== undefined && (
+                          <small>
+                            {["未発動", "標準", "追加", "標準＋追加"][state]}
+                          </small>
+                        )}
                       </>
                     )}
                   </button>
@@ -680,12 +726,41 @@ function ExtraEditor({
           }
         />
       </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={!!extra.exclusiveMs}
+          disabled={busy}
+          onChange={(e) =>
+            change({ ...extra, exclusiveMs: e.target.checked ? 60 : 0 })
+          }
+        />
+        浅押しと深押しのどちらか一方だけ発動
+      </label>
+      {!!extra.exclusiveMs && (
+        <label>
+          深押しの判定時間<strong>{extra.exclusiveMs} ms</strong>
+          <input
+            type="range"
+            aria-label="深押しの判定時間"
+            min={1}
+            max={250}
+            value={extra.exclusiveMs}
+            disabled={busy}
+            onChange={(e) =>
+              change({ ...extra, exclusiveMs: Number(e.target.value) })
+            }
+          />
+        </label>
+      )}
       <p className="note">
         {extra.threshold === primary
           ? "標準と異なる値にしてください。"
-          : extra.threshold < primary
-            ? "浅押しで追加動作、深押しで標準動作が加わります。"
-            : "浅押しで標準動作、深押しで追加動作が加わります。"}
+          : extra.exclusiveMs
+            ? `判定時間内に深く押すと${extra.threshold < primary ? "標準" : "追加"}動作のみ発動します。浅押しは時間切れか離鍵時に確定します。`
+            : extra.threshold < primary
+              ? "浅押しで追加動作、深押しで標準動作が加わります。"
+              : "浅押しで標準動作、深押しで追加動作が加わります。"}
       </p>
       <label>
         追加 behavior（全レイヤー共通）
