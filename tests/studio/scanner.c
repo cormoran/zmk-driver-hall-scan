@@ -105,7 +105,8 @@ static void commission(struct k_work *work) {
     struct hall_edit edit = {.key = 1, .count = 2, .token = 11, .size = 2, .endpoints = {62, 125}};
     if (step == 0) {
         if (!hall_read_page(&page) || page.pending_key != 1 || page.records[0].level < 25 ||
-            hall_travel(0) || hall_local_edit(&edit))
+            page.records[0].up < 1098 || page.records[0].up > 1102 || hall_travel(0) ||
+            hall_local_edit(&edit))
             errors++;
     } else if (step == 1) {
         edit.key = 2;
@@ -135,6 +136,13 @@ static int sample(const struct device *dev, uint16_t *values) {
         k_work_schedule(&commission_work, K_MSEC(700));
     }
     int64_t elapsed = k_uptime_get() - started;
+    if (elapsed < 550) {
+        static bool high;
+        high = !high;
+        values[0] = high ? 1140 : 1060;
+        values[1] = 3000;
+        return 0;
+    }
     if ((elapsed >= 650 && elapsed < 1010) || (elapsed >= 1120 && elapsed < 1160)) {
         values[0] = 1600;
         values[1] = 2400;

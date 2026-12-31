@@ -95,6 +95,17 @@ function mergePage(old: Halves, page: Snapshot): Halves {
   };
 }
 
+function calibrationError(side: Half) {
+  const failure = side.phase === 0 && side.target;
+  if (failure && side.result === -34)
+    return `キー ${side.target} の ADC が測定範囲外です。生 ADC 値と配線を確認してください。`;
+  if (failure && side.result === -11)
+    return `キー ${side.target} の離鍵値が安定しません。キーから手を離し、生 ADC 値の変動を確認して再試行してください。`;
+  if (side.result === -22)
+    return "校正エラー -22。離鍵時の ADC 値と選択した配列・キーを確認してください。";
+  return `校正エラー ${side.result}。状態を確認して再試行してください。`;
+}
+
 async function readLayout(connection: RpcConnection, alive: () => boolean) {
   const info = (
     await call_rpc(connection, { keymap: { getPhysicalLayouts: true } })
@@ -552,7 +563,9 @@ export function Keyboard({
                   ) : (
                     <>
                       <span>
-                        {s.target ? "キー " + s.target + " ・ " : ""}
+                        {s.phase >= 2 && s.target
+                          ? "キー " + s.target + " ・ "
+                          : ""}
                         {
                           [
                             "待機中",
@@ -600,10 +613,7 @@ export function Keyboard({
                         </>
                       )}
                       {s.result !== 0 && (
-                        <span role="alert">
-                          校正エラー {s.result}
-                          。状態を確認して再試行してください。
-                        </span>
+                        <span role="alert">{calibrationError(s)}</span>
                       )}
                     </>
                   )}

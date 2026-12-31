@@ -4,21 +4,26 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define HALL_MAX_RELEASE_SPREAD 256
-
 enum hall_phase { IDLE, STARTUP, RELEASE, CAPTURE };
 struct endpoints {
     uint16_t up, down;
 };
+enum { RELEASE_BLOCKS = 5, BLOCK_MS = 100, MAX_RELEASE_SPREAD = 256 };
 struct measurement {
-    uint32_t sum, quiet;
-    uint16_t low, high, previous;
+    uint32_t sums[RELEASE_BLOCKS];
+    uint16_t low, high, next_low, next_high;
+    uint8_t low_block, high_block;
+    uint32_t quiet;
+    uint16_t previous;
     bool clipped;
 };
 struct calibration {
     struct endpoints live[HALL_KEYS], draft[HALL_KEYS];
     struct measurement keys[HALL_KEYS];
-    uint32_t started, frames;
+    uint32_t started;
+    uint16_t frames[RELEASE_BLOCKS];
+    bool failed_rail;
+    uint8_t failed; // First unstable local column plus one, for diagnostics.
     enum hall_phase phase;
     uint16_t span;
     uint8_t count;
@@ -34,7 +39,8 @@ static inline void begin_window(struct calibration *c, enum hall_phase phase, ui
         memset(c->zeroed, 0, sizeof(c->zeroed));
     c->phase = phase;
     c->started = now;
-    c->frames = 0;
+    memset(c->frames, 0, sizeof(c->frames));
+    c->failed = 0;
     memset(c->keys, 0, sizeof(c->keys));
     memset(c->draft, 0, sizeof(c->draft));
 }
@@ -101,13 +107,75 @@ static inline void gate_update(struct hall_gate *g, bool allowed, bool released,
     }
 }
 
+// Keep the most extreme sample on each side out of both the zero and the
+// drift test. A second excursion large enough to look like a bottom is unsafe.
+static inline void observe_release(struct measurement *m, unsigned block, uint16_t x) {
+    m->sums[block] += x;
+    if (!x || x >= 4095)
+        m->clipped = true;
+    if (!m->low || x <= m->low) {
+        m->next_low = m->low;
+        m->low = x;
+        m->low_block = block;
+    } else if (!m->next_low || x < m->next_low) {
+        m->next_low = x;
+    }
+    if (x >= m->high) {
+        m->next_high = m->high;
+        m->high = x;
+        m->high_block = block;
+    } else if (x > m->next_high) {
+        m->next_high = x;
+    }
+}
+
+static inline int release_zero(const struct calibration *c, const struct measurement *m) {
+    if (m->clipped)
+        return 0;
+    int low = 4095, high = 0, total = 0;
+    for (int b = 0; b < RELEASE_BLOCKS; b++) {
+        int n = c->frames[b];
+        if (!n)
+            return 0;
+        uint32_t sum = m->sums[b];
+        // Tiny windows cannot spare samples. Check their untrimmed means.
+        if (n >= 5) {
+            if (m->low_block == b) {
+                sum -= m->low;
+                n--;
+            }
+            if (m->high_block == b) {
+                sum -= m->high;
+                n--;
+            }
+        }
+        int mean = (sum + n / 2) / n;
+        total += mean;
+        if (mean < low)
+            low = mean;
+        if (mean > high)
+            high = mean;
+    }
+    int zero = (total + RELEASE_BLOCKS / 2) / RELEASE_BLOCKS;
+    if (high - low > MAX_RELEASE_SPREAD || zero - m->next_low >= c->span ||
+        m->next_high - zero >= c->span)
+        return 0;
+    return zero;
+}
+
 // Retry failed startup measurements in the background so manual calibration
 // remains available even when one channel never settles.
 static inline bool calibrate(struct calibration *c, const uint16_t *samples, const uint8_t *stages,
                              uint32_t now) {
     bool retry = c->phase == IDLE && pending_key(c, false);
     bool window = retry || c->phase == STARTUP || c->phase == RELEASE;
-    bool finish = window && now - c->started >= 500;
+    unsigned block = (now - c->started) / BLOCK_MS;
+    bool finish = window && block >= RELEASE_BLOCKS;
+    if (window) {
+        if (finish)
+            block = RELEASE_BLOCKS - 1;
+        c->frames[block]++;
+    }
     bool ok = true;
     for (int i = 0; i < c->count; i++) {
         if (c->phase >= RELEASE && c->target && c->target != i + 1)
@@ -116,28 +184,26 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
         struct endpoints *live = &c->live[i], *draft = &c->draft[i];
         int x = samples[i], span = abs(live->down - live->up);
         if (window && (!retry || !c->zeroed[i])) {
-            if (!c->frames || x < m->low)
-                m->low = x;
-            if (x > m->high)
-                m->high = x;
-            m->sum += x;
+            observe_release(m, block, x);
             if (!finish)
                 continue;
-            int up = m->sum / (c->frames + 1);
-            bool stable = c->frames >= 4 && m->low > 0 && m->high < 4095 &&
-                          m->high - m->low <= HALL_MAX_RELEASE_SPREAD;
+            int up = release_zero(c, m);
             if (c->phase == STARTUP || retry) {
                 // Never reverse a saved direction by mistaking a held key
                 // near or beyond its bottom endpoint for a released switch.
                 bool same_direction = (live->down > live->up) == (live->down > up);
-                if (stable && (!c->saved[i] || same_direction) &&
+                if (up && (!c->saved[i] || same_direction) &&
                     valid_range((struct endpoints){up, live->down}, c->span)) {
                     live->up = up;
                     c->zeroed[i] = true;
                 }
                 *m = (struct measurement){0};
             } else {
-                ok &= stable;
+                if (!up && ok) {
+                    c->failed_rail = m->clipped;
+                    c->failed = i + 1;
+                    ok = false;
+                }
                 draft->up = up;
             }
         } else if (c->phase == CAPTURE) {
@@ -167,14 +233,16 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
             }
         }
     }
-    if (window)
-        c->frames++;
     if (finish) {
-        c->frames = 0;
+        memset(c->frames, 0, sizeof(c->frames));
         c->started = now;
         c->phase = c->phase == RELEASE && ok ? CAPTURE : IDLE;
-        if (c->phase == IDLE)
+        if (c->phase == IDLE) {
             c->target = 0;
+            // Failed manual measurements must not leak into a startup retry.
+            if (!ok)
+                memset(c->keys, 0, sizeof(c->keys));
+        }
     }
     return ok;
 }
