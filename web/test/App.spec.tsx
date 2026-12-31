@@ -33,7 +33,10 @@ function setTransportSupport({
 }) {
   if (serial) {
     Object.defineProperty(navigator, "serial", {
-      value: { getPorts: jest.fn().mockResolvedValue([]) },
+      value: {
+        requestPort: jest.fn(),
+        getPorts: jest.fn().mockResolvedValue([]),
+      },
       configurable: true,
     });
   } else {

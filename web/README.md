@@ -4,6 +4,19 @@ Open the app over HTTPS or on localhost in Chrome or Edge. Connect to the
 central over USB or Bluetooth and unlock Studio to load the global thresholds.
 Use the same revision of the [firmware](../README.md) and the web app.
 
+## Connect over USB
+
+Use a data cable to connect the central, then press **USB で接続** and
+select the keyboard. Android Chrome uses WebUSB when available. Desktop
+browsers prefer Web Serial and use WebUSB when Web Serial is unavailable.
+Only Web Serial attempts to reconnect to a previously paired port on load.
+Bluetooth is still available in compatible browsers.
+
+WebUSB communicates with the existing Studio USB CDC ACM port. No additional
+firmware transport is required. If the port is busy, disconnect DYA Studio,
+serial terminals and other tabs before retrying. If the keyboard exposes
+two unnamed ACM ports, Hall Scan uses the second one for Studio.
+
 ## Set thresholds
 
 The keyboard view uses the active Studio physical layout, layer bindings

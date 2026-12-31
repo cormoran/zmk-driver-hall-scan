@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import "./App.css";
+import { usbConnector } from "./usb";
 import { call_rpc } from "@zmkfirmware/zmk-studio-ts-client";
 import type { Extra } from "./proto/cormoran/hall/hall";
 import { Keyboard } from "./Keyboard";
@@ -10,7 +11,6 @@ import {
   ZMKConnection,
   ZMKAppContext,
   useStudioLockState,
-  isWebSerialSupported,
   isWebBluetoothSupported,
   useCustomSubsystem,
   connectSerial,
@@ -54,6 +54,7 @@ async function stream(call: Call, enabled: boolean, floor: number) {
 }
 
 export default function App() {
+  const usb = usbConnector();
   return (
     <main>
       <header>
@@ -70,7 +71,7 @@ export default function App() {
       </header>
       <h1>磁気スイッチ設定</h1>
       <ZMKConnection
-        autoReconnect
+        autoReconnect={usb === connectSerial}
         renderDisconnected={({ connect, isLoading, error }) => (
           <section className="connect">
             <div>
@@ -84,10 +85,8 @@ export default function App() {
               ) : (
                 <>
                   <div className="actions">
-                    {isWebSerialSupported() && (
-                      <button onClick={() => connect(connectSerial)}>
-                        USB で接続
-                      </button>
+                    {usb && (
+                      <button onClick={() => connect(usb)}>USB で接続</button>
                     )}
                     {isWebBluetoothSupported() && (
                       <button
@@ -98,7 +97,7 @@ export default function App() {
                       </button>
                     )}
                   </div>
-                  {!isWebSerialSupported() && !isWebBluetoothSupported() ? (
+                  {!usb && !isWebBluetoothSupported() ? (
                     <p role="alert">
                       HTTPS または localhost で Chrome、Edge
                       などの対応ブラウザーを使ってください。

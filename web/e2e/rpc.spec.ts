@@ -51,3 +51,86 @@ test("Studio reads, overrides and restores a Hall key", async ({
   await expect(page.getByLabel("底打ち値を編集")).toHaveValue("2696");
   await page.getByRole("button", { name: "ADC 表示を終了" }).click();
 });
+
+test("Android Chrome uses WebUSB once and reads Hall settings", async ({
+  page,
+  request,
+}) => {
+  test.skip(!shim, "Run with west zmk-web-e2e");
+  // Run both shims in order, before React mounts. Bridge USB bulk transfers
+  // to the same Renode UART as the desktop Web Serial test.
+  const relay = await (await request.get(shim!)).text();
+  await page.addInitScript(
+    relay +
+      `\n;(() => {
+    const serial = navigator.serial;
+    Object.defineProperty(navigator, "userAgent", {value:"Android Chrome/140"});
+    Object.defineProperty(navigator, "serial", {value: {
+      getPorts() {throw Error("Unexpected auto-connect");},
+      requestPort() {throw Error("Unexpected Web Serial");}
+    }});
+    let port, reader, writer;
+    window.usbCounts = {pick:0, writes:0, closes:0};
+    const device = {
+      configuration:{interfaces:[{interfaceNumber:2, alternates:[{
+        interfaceClass:10,alternateSetting:0,endpoints:["in","out"].map(direction => ({
+          type:"bulk",direction,packetSize:64,endpointNumber:1
+        }))
+      }]}]},
+      async open(){
+        port = await serial.requestPort({});
+        await port.open({baudRate:12500});
+        reader = port.readable.getReader();
+        writer = port.writable.getWriter();
+        this.opened = true;
+      },
+      async claimInterface(){}, async releaseInterface(){},
+      async transferIn(){
+        const {value,done} = await reader.read();
+        if(done) throw Error("Disconnected");
+        return {status:"ok", data:new DataView(value.buffer,value.byteOffset,value.byteLength)};
+      },
+      async transferOut(id,bytes){
+        window.usbCounts.writes++;
+        await writer.write(bytes);
+        return {status:"ok",bytesWritten:bytes.length};
+      },
+      async close(){
+        await port.close();
+        this.opened=false;
+        window.usbCounts.closes++;
+      }
+    };
+    Object.defineProperty(navigator, "usb", {value:{async requestDevice(){
+      window.usbCounts.pick++;
+      return device;
+    }}});
+  })();`
+  );
+  let navigations = 0;
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) navigations++;
+  });
+  await page.goto("/");
+  const counts = () =>
+    page.evaluate(
+      () =>
+        (
+          globalThis as typeof globalThis & {
+            usbCounts: { pick: number; writes: number; closes: number };
+          }
+        ).usbCounts
+    );
+  expect((await counts()).pick).toBe(0);
+  await page.getByRole("button", { name: "USB で接続" }).click();
+  await expect(page.getByLabel("標準閾値", { exact: true })).toHaveValue("25");
+  await expect.poll(async () => (await counts()).writes).toBeGreaterThan(0);
+  await page.waitForTimeout(1000);
+  const initial = await counts();
+  expect(initial.pick).toBe(1);
+  await page.waitForTimeout(1000);
+  expect(await counts()).toEqual(initial);
+  expect(navigations).toBe(1);
+  await page.getByRole("button", { name: "切断" }).click();
+  await expect.poll(async () => (await counts()).closes).toBe(1);
+});

@@ -243,7 +243,10 @@ The initial 10 µs and 3 µs values are provisional. The scanner waits
 ## Adjust thresholds and monitor travel
 
 [Start the web app](web/README.md) and connect to the central in Chrome or
-Edge. The default primary threshold is 25%. Each threshold accepts 3–100%.
+Edge. **USB で接続** selects WebUSB on Android Chrome and prefers Web Serial
+on desktop. Both use the existing Studio USB serial interface.
+
+The default primary threshold is 25%. Each threshold accepts 3–100%.
 The extra threshold must differ from the effective primary threshold. Each
 action releases below its own threshold minus two percentage points.
 
