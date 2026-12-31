@@ -100,6 +100,8 @@ int main(void) {
     assert(sync_work == K_NO_WAIT);
     now = 50;
     sync_config(NULL);
+    assert(!tuning_updates && tuning_work == 350);
+    sync_tuning(NULL);
     assert(tuning_updates == 1);
 #else
     struct hall_tuning_update update = {.profile = HALL_TUNING_DEFAULT};

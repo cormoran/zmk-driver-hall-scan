@@ -120,7 +120,9 @@ Disable all outputs on faults and while the calibration gate is closed.
 GetTuning and SetTuning use the secured Hall RPC and a private pooled
 global record. Store only explicit per-key Rapid Trigger overrides. Relay
 a complete effective tuning bank on changes and periodic sync. Use a
-separate bounded relay event to fit existing split buffers. No new
+separate bounded relay event to fit existing split buffers. Send tuning
+350 ms after the last threshold sync so two six-fragment messages do
+not compete for the ten default Bluetooth ATT buffers. No new
 unbounded strings or arrays. Web exposes global tuning and per-key
 inheritance, and compares raw and filtered ADC in the existing monitor.
 Keep the physical stroke unspecified until the user supplies it. A

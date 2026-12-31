@@ -344,6 +344,8 @@ The sizes exclude descriptor, page and flash metadata. Calibration is separate.
 
 The central saves changes when persistent storage is available. The peripheral
 starts with defaults and applies the central's settings after synchronization.
+Allow the split link to settle after editing. Tuning follows the threshold
+packet by 350 ms to avoid exhausting the Bluetooth transmit queue.
 
 When starting the monitor, choose a separate reporting threshold. While a key
 meets or exceeds it, the firmware reports travel and current contact states (primary and extra).

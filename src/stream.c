@@ -175,6 +175,13 @@ ZMK_SUBSCRIPTION(hall_lock, zmk_studio_core_lock_state_changed);
 #endif
 
 #if HALL_CENTRAL
+static void sync_tuning(struct k_work *work) {
+    struct hall_tuning_update tuning = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
+    hall_tuning_export(&tuning.profile);
+    raise_hall_tuning_update(tuning);
+}
+static K_WORK_DELAYABLE_DEFINE(tuning_work, sync_tuning);
+
 static void sync_config(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(sync_work, sync_config);
 
@@ -191,9 +198,9 @@ static void sync_config(struct k_work *work) {
     config.remaining_ms = CLAMP(expires - now, 0, STREAM_LEASE_MS);
     k_spin_unlock(&lock, key);
     raise_hall_config(config);
-    struct hall_tuning_update tuning = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
-    hall_tuning_export(&tuning.profile);
-    raise_hall_tuning_update(tuning);
+    // At the default ATT MTU these two events need six writes each.
+    // Give the split queue time to drain before sending the second one.
+    k_work_reschedule(&tuning_work, K_MSEC(350));
     // Resend the complete effective bank to recover from a missed edit or reconnect.
     k_work_schedule(&sync_work, K_SECONDS(2));
 }
