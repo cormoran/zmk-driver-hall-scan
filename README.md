@@ -170,7 +170,10 @@ pointer motion and live travel all use the same direction.
 ## Calibrate each switch
 
 Leave all switches released at boot and on every layout change. Each MCU
-measures a stable zero for every active switch in 500 ms windows. A stable
+measures a stable zero for every active switch in 500 ms windows. At startup
+and during calibration, each measured switch must stay within 1–4094 and
+vary by at most 256 ADC counts (maximum minus minimum) over the window.
+Keep the switches fully released until capture begins. A stable
 mean becomes the live release point even if it differs substantially from
 the saved release. The saved bottom stays fixed. Unstable, clipped or
 too-narrow measurements are retried. A measurement that would reverse a

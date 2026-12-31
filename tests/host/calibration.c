@@ -2,7 +2,30 @@
 #include <assert.h>
 #include <cormoran/hall/profile.h>
 
+static void test_release_spread(void) {
+    struct calibration c = {.count = 2, .span = 64, .live = {{1000, 3000}, {3000, 1000}}};
+    uint8_t stages[] = {0, 0};
+    uint16_t samples[] = {1000, 3000};
+    for (int spread = 256; spread <= 257; spread++) {
+        begin_window(&c, RELEASE, 0);
+        for (int i = 0; i < 5; i++) {
+            samples[1] = i == 2 ? 3000 - spread : 3000;
+            bool ok = calibrate(&c, samples, stages, i * 125);
+            assert(ok == (i < 4 || spread == 256));
+        }
+        assert(c.phase == (spread == 256 ? CAPTURE : IDLE));
+    }
+    c.target = 1;
+    begin_window(&c, RELEASE, 0);
+    for (int i = 0; i < 5; i++) {
+        samples[0] = i == 2 ? 1256 : 1000;
+        assert(calibrate(&c, samples, stages, i * 125));
+    }
+    assert(c.phase == CAPTURE && c.draft[0].up == 1051);
+}
+
 int main(void) {
+    test_release_spread();
     assert(sizeof(struct hall_codes) == 2 && profile_size(40) == 82);
     for (int x = 1; x < 4095; x++) {
         struct endpoints input = {x, 4095 - x};
@@ -88,9 +111,9 @@ int main(void) {
     assert(!update_profile(&record, 2, 2, (uint8_t[]){10, 90}, 2, 64));
 
     begin_window(&c, STARTUP, 6000);
-    x[0] = 1350;
     for (int i = 6000; i <= 6500; i += 10) {
-        x[1] = i == 6250 ? 2400 : 2600;
+        x[0] = i == 6240 ? 1222 : i == 6250 ? 1478 : 1350;
+        x[1] = i == 6250 ? 2343 : 2600;
         calibrate(&c, x, stages, i);
     }
     assert(c.phase == IDLE && pending_key(&c, true) == 2 && c.live[0].up == 1350);

@@ -71,7 +71,8 @@ StartCalibration, SaveCalibration and CancelCalibration target first_key
 (0 idle, 1 startup, 2 release, 3 capture), saved and result on that side
 for completion. Each MCU validates a complete draft before writing a single
 versioned settings record. Release sampling requires at least five frames
-with a spread of at most 32 counts. Capture keeps the largest excursion
+with a spread of at most 256 counts, including startup and retries.
+Capture keeps the largest excursion
 supported by two consecutive samples in the same direction. Recalibrate
 after changing the switch order or reordering layout indices.
 

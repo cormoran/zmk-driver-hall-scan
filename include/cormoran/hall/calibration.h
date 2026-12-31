@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define HALL_MAX_RELEASE_SPREAD 256
+
 enum hall_phase { IDLE, STARTUP, RELEASE, CAPTURE };
 struct endpoints {
     uint16_t up, down;
@@ -122,7 +124,8 @@ static inline bool calibrate(struct calibration *c, const uint16_t *samples, con
             if (!finish)
                 continue;
             int up = m->sum / (c->frames + 1);
-            bool stable = c->frames >= 4 && m->low > 0 && m->high < 4095 && m->high - m->low <= 32;
+            bool stable = c->frames >= 4 && m->low > 0 && m->high < 4095 &&
+                          m->high - m->low <= HALL_MAX_RELEASE_SPREAD;
             if (c->phase == STARTUP || retry) {
                 // Never reverse a saved direction by mistaking a held key
                 // near or beyond its bottom endpoint for a released switch.
