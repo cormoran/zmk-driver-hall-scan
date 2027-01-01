@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// Compile-only example for two multiplexers sharing address lines.
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/adc/nrf-saadc.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+&kscan0 { input-gpios = <&xiao_d 2 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>; };
+
+&adc {
+    status = "okay";
+    #address-cells = <1>;
+    #size-cells = <0>;
+    channel@0 {
+        reg = <0>;
+        zephyr,gain = "ADC_GAIN_1_6";
+        zephyr,reference = "ADC_REF_INTERNAL";
+        zephyr,input-positive = <NRF_SAADC_AIN0>;
+        zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 10)>;
+        zephyr,resolution = <12>;
+    };
+    channel@1 {
+        reg = <1>;
+        zephyr,gain = "ADC_GAIN_1_6";
+        zephyr,reference = "ADC_REF_INTERNAL";
+        zephyr,input-positive = <NRF_SAADC_AIN1>;
+        zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 10)>;
+        zephyr,resolution = <12>;
+    };
+};
+
+/ {
+    test_mux: test-mux {
+        compatible = "cormoran,hall-multiplexer";
+        address-gpios = <&xiao_d 8 GPIO_ACTIVE_HIGH>,
+                        <&xiao_d 9 GPIO_ACTIVE_HIGH>,
+                        <&xiao_d 10 GPIO_ACTIVE_HIGH>;
+        address-to-read-delay = <10>;
+        mux-a {
+            io-channels = <&adc 0>;
+            address-range-min = <0>;
+            address-range-max = <5>;
+        };
+        mux-b {
+            io-channels = <&adc 1>;
+            address-range-min = <2>;
+            address-range-max = <6>;
+        };
+    };
+
+    test-scanner {
+        compatible = "cormoran,hall-kscan";
+        sensor = <&test_mux>;
+    };
+};

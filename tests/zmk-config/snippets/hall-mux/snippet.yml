@@ -1,0 +1,3 @@
+name: hall-mux
+append:
+  EXTRA_DTC_OVERLAY_FILE: hall.overlay

@@ -249,38 +249,177 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
                 return getattr(reply, case)
         self.fail("missing Hall response")
 
+    def test_extra_binding(self):
+        def behaviors(**args):
+            req = self.studio_pb2.Request(request_id=42, behaviors=args)
+            self.studio.send(req.SerializeToString())
+            return self._read_response().request_response.behaviors
+
+        for local_id in behaviors(list_all_behaviors=True).list_all_behaviors.behaviors:
+            detail = behaviors(get_behavior_details=dict(behavior_id=local_id))
+            if detail.get_behavior_details.display_name == "Key Press":
+                break
+        else:
+            self.fail("missing Key Press behavior")
+        extra = dict(
+            behavior_id=local_id, threshold=12, param1=0x70004, exclusive_ms=250
+        )
+        try:
+            result = self.call(set=dict(key=1, extra=extra, polarity=2)).thresholds
+            self.assertFalse(result.primary_overridden)
+            self.assertEqual(result.polarity, 2)
+            self.assertEqual(result.extra.behavior_id, local_id)
+            self.assertEqual(result.extra.param1, 0x70004)
+            # Values that would wrap to an otherwise valid binding must fail.
+            for field, value in (
+                ("behavior_id", local_id + 65536),
+                ("threshold", 256 + 12),
+                ("exclusive_ms", 256 + 10),
+            ):
+                with self.subTest(field=field):
+                    invalid = dict(key=1, extra={**extra, field: value})
+                    self.assertEqual(self.call(error=True, set=invalid).code, -22)
+            self.assertEqual(self.call(get=dict(key=1)).thresholds, result)
+            self.assertEqual(result.extra.exclusive_ms, 250)
+            self.assertEqual(
+                self.call(
+                    error=True, set=dict(key=1, extra={**extra, "exclusive_ms": 251})
+                ).code,
+                -22,
+            )
+            self.assertEqual(self.call(error=True, set=dict(primary=12)).code, -17)
+            self.call(set=dict(primary=10))
+            result = self.call(get=dict(key=1)).thresholds
+            self.assertEqual((result.primary, result.extra.threshold), (10, 12))
+            self.call(set=dict(key=2, primary=32))
+            self.call(clear=dict(key=1))
+            self.assertFalse(self.call(get=dict(key=1)).thresholds.HasField("extra"))
+            self.assertEqual(self.call(get=dict(key=2)).thresholds.primary, 32)
+        finally:
+            self.call(clear=dict(key=1))
+            self.call(clear=dict(key=2))
+            self.call(set=dict(primary=25))
+
     def test_thresholds(self):
-        self.assertEqual(self.call(get={}).thresholds.shallow, 25)
-        reply = self.call(set=dict(key=41, shallow=32, deep=84))
+        self.assertEqual(self.call(get={}).thresholds.primary, 25)
+        reply = self.call(set=dict(key=41, primary=32))
         self.assertTrue(reply.thresholds.overridden)
-        self.assertEqual(self.call(set=dict(shallow=10, deep=90)).thresholds.deep, 90)
-        self.assertEqual(self.call(get=dict(key=41)).thresholds.deep, 84)
+        self.assertEqual(
+            self.call(set=dict(primary=90, polarity=1)).thresholds.primary, 90
+        )
+        self.assertEqual(self.call(get=dict(key=41)).thresholds.primary, 32)
         reply = self.call(clear=dict(key=41))
         self.assertFalse(reply.thresholds.overridden)
-        self.assertEqual(reply.thresholds.deep, 90)
-        self.call(set=dict(shallow=25, deep=75))
+        self.assertEqual(reply.thresholds.primary, 90)
+        self.assertEqual(reply.thresholds.global_polarity, 1)
+        self.assertEqual(reply.thresholds.polarity, 0)
+        self.call(set=dict(primary=25))
+
+    def test_tuning(self):
+        old = self.call(get_tuning={}).tuning
+        params = dict(
+            filter=3,
+            stroke_um=3500,
+            top=5,
+            bottom=10,
+            hysteresis=4,
+            curve25=10,
+            curve50=35,
+            curve75=67,
+            press=2,
+            release=5,
+        )
+        try:
+            saved = self.call(set_tuning=dict(tuning=params))
+            self.assertFalse(saved.overridden)
+            self.assertEqual(saved.tuning, self.hall_pb2.Tuning(**params))
+            for key in (1, 40, 41, 80):
+                inherited = self.call(get_tuning=dict(key=key))
+                self.assertFalse(inherited.overridden)
+                self.assertEqual(inherited.tuning, saved.tuning)
+                disabled = self.call(set_tuning=dict(key=key, tuning={}))
+                self.assertTrue(disabled.overridden)
+                self.assertEqual(disabled.tuning.press, 0)
+                self.assertEqual(disabled.tuning.stroke_um, 3500)
+
+            # An unrelated threshold edit does not clear a tuning override.
+            self.call(set=dict(key=41, primary=28))
+            self.call(clear=dict(key=41))
+            self.assertTrue(self.call(get_tuning=dict(key=41)).overridden)
+            self.call(set_tuning=dict(key=80, tuning=dict(press=15, release=1)))
+            self.call(set_tuning=dict(tuning={**params, "press": 8}))
+            per_key = self.call(get_tuning=dict(key=80)).tuning
+            self.assertEqual((per_key.press, per_key.release), (15, 1))
+            self.assertEqual(self.call(get_tuning=dict(key=1)).tuning.press, 0)
+            cleared = self.call(set_tuning=dict(key=80))
+            self.assertFalse(cleared.overridden)
+            self.assertEqual(cleared.tuning.press, 8)
+            for field, value in (
+                ("curve25", 0),
+                ("curve50", 67),
+                ("curve75", 100),
+                ("stroke_um", 65536),
+                ("filter", 256),
+                ("hysteresis", 0),
+                ("top", 31),
+                ("bottom", 31),
+                ("press", 0),
+                ("release", 16),
+            ):
+                with self.subTest(field=field, value=value):
+                    bad = dict(tuning={**params, field: value})
+                    self.assertEqual(self.call(error=True, set_tuning=bad).code, -22)
+            self.assertEqual(self.call(get_tuning={}).tuning.press, 8)
+        finally:
+            for key in (1, 40, 41, 80):
+                self.call(set_tuning=dict(key=key))
+            self.call(set_tuning=dict(tuning=old))
 
     def test_invalid_requests(self):
         for fields in (
             {"start_calibration": {"first_key": 2}},
+            {"start_calibration": {"first_key": 41, "key": 1}},
+            {"set_calibration": dict(key=41, count=1, endpoints=b"x", token=1)},
+            {"set_calibration": dict(key=42, count=1, endpoints=b"xy", token=1)},
             {"save_calibration": {"first_key": 0}},
             {"cancel_calibration": {"first_key": 81}},
             {},
             {"get": {"key": 256}},
-            {"set": {"shallow": 40, "deep": 40}},
+            {"clear": {"key": 257}},
+            {"set": {"key": 1, "primary": 281}},
+            {"set": {"key": 1, "primary": 25, "polarity": 257}},
+            {"start_calibration": {"first_key": 257}},
+            {"stream": {"enabled": True, "interval_ms": 306}},
+            {"get_tuning": {"key": 256}},
+            {"get_tuning": {"key": 81}},
+            {"set_tuning": {"key": 81}},
+            {"set_tuning": {"key": 1, "tuning": {"press": 1, "release": 0}}},
+            {"set_tuning": {}},
+            {"set": {"primary": 40, "key": 1, "extra": {"threshold": 40}}},
             {"clear": {}},
             {"stream": {"enabled": True, "floor": 101}},
+            {"stream": {"enabled": True, "interval_ms": 24}},
+            {"stream": {"enabled": True, "interval_ms": 251}},
         ):
             with self.subTest(fields=fields):
                 self.assertEqual(self.call(error=True, **fields).code, -22)
 
     def test_wired_diagnostics(self):
-        self.call(start_calibration=dict(first_key=41))
+        self.call(
+            set_calibration=dict(
+                key=41, count=1, endpoints=bytes([62, 187]), token=0xFEDCBA98
+            )
+        )
+        self.call(start_calibration=dict(first_key=41, key=41))
         self.call(diagnostics=dict(enabled=True))
         try:
             raw = self._read_response().notification.custom.custom_notification
             frame = self.hall_pb2.Snapshot.FromString(raw.payload)
-            self.assertEqual((frame.first_key, frame.phase), (41, 3))
+            self.assertEqual((frame.first_key, frame.phase, frame.target), (41, 3, 41))
+            self.assertEqual(frame.token, 0xFEDCBA98)
+            self.assertEqual(frame.noise, bytes([44, 1]))
+            self.assertEqual(frame.status, bytes([1]))
+            self.assertEqual(frame.sensors[10:12], bytes([62, 187]))
             self.assertEqual(int.from_bytes(frame.sensors[:2], "little"), 1480)
         finally:
             self.call(diagnostics={})
@@ -288,14 +427,16 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
 
     def test_wired_stream(self):
         pb = self.hall_pb2
-        reply = self.call(stream=dict(enabled=True, floor=25))
+        reply = self.call(stream=dict(enabled=True, floor=25, interval_ms=100))
         self.assertTrue(reply.enabled)
         self.assertEqual(reply.floor, 25)
+        self.assertEqual(reply.interval_ms, 100)
         try:
             notification = self._read_response().notification.custom.custom_notification
             frame = pb.Snapshot.FromString(notification.payload)
             self.assertEqual(frame.first_key, 41)
             self.assertEqual(frame.levels, bytes([255, 25, 99]))
+            self.assertEqual(frame.contacts, bytes([36]))
         finally:
             self.assertFalse(self.call(stream={}).enabled)
 

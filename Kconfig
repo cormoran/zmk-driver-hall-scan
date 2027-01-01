@@ -1,18 +1,57 @@
 config ZMK_HALL
     bool "Dual-stage magnetic switch scanner"
     default y if DT_HAS_CORMORAN_HALL_KSCAN_ENABLED
-    select ADC if DT_HAS_CORMORAN_SLEEP_CHAIN_ENABLED
-    select GPIO if DT_HAS_CORMORAN_SLEEP_CHAIN_ENABLED
+    select ADC if DT_HAS_CORMORAN_SLEEP_CHAIN_ENABLED || DT_HAS_CORMORAN_HALL_MULTIPLEXER_ENABLED
+    select GPIO if DT_HAS_CORMORAN_SLEEP_CHAIN_ENABLED || DT_HAS_CORMORAN_HALL_MULTIPLEXER_ENABLED
+
+config ZMK_HALL_REQUIRE_CALIBRATION
+    bool "Wait for a complete saved Hall profile before sending input"
+    depends on ZMK_HALL
+    default y if SETTINGS && !SETTINGS_NONE
+    help
+      Require saved endpoints for every magnetic switch on this MCU and
+      layout. Provide an independent Studio unlock control or use unlocked
+      commissioning firmware. Disable for boards using fixed DT endpoints.
 
 config ZMK_HALL_STUDIO_RPC
     bool "Configure Hall thresholds and monitor travel in ZMK Studio"
     depends on ZMK_STUDIO
     select ZMK_HALL
+    select ZMK_CUSTOM_SETTINGS
+    select ZMK_CUSTOM_SETTINGS_LARGE_VALUES
+
+config ZMK_HALL_POOL_SIZE
+    int "Shared byte budget for Hall overrides"
+    depends on ZMK_HALL_STUDIO_RPC
+    default 320
+    range 64 1292
 
 config ZMK_HALL_TEST
     bool "Run the native Hall scanner fixture"
     depends on ZMK_HALL && ARCH_POSIX
 
 config ZMK_HALL_TEST_LEVELS
-    bool "Publish a synthetic Hall frame for split emulation"
-    depends on ZMK_HALL && ZMK_SPLIT && !ZMK_SPLIT_ROLE_CENTRAL
+    bool "Publish synthetic Hall data for emulation"
+    depends on ZMK_HALL && !DT_HAS_CORMORAN_HALL_KSCAN_ENABLED && !ZMK_SPLIT_ROLE_CENTRAL
+
+config ZMK_HALL_INPUT
+    bool "Drive pointing devices from Hall travel"
+    depends on ZMK_HALL && DT_HAS_CORMORAN_HALL_KSCAN_ENABLED
+    default y if DT_HAS_CORMORAN_BEHAVIOR_HALL_MOVE_ENABLED
+    select ZMK_POINTING if !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Enable on both halves. The central declares the input devices.
+
+config ZMK_HALL_FILTER_DEFAULT
+    int "Default ADC filter (0 off, 1 median, 2 light, 3 strong)"
+    depends on ZMK_HALL
+    range 0 3
+    default 0
+
+config ZMK_HALL_HE_EVENTS
+    bool "Publish local HE switch height events"
+    depends on ZMK_HALL && DT_HAS_CORMORAN_HALL_KSCAN_ENABLED
+    select INPUT
+    help
+      Publish vendor input events from scanners with switch-height set.
+      Enable only with an HE consumer. This does not replace normal kscan.

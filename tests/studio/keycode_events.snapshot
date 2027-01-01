@@ -1,14 +1,13 @@
 cormoran__hall, Security: Secured
 cormoran_custom_settings, Security: Unsecured
+Hall event exclusive storage passed
+Hall event commissioning passed
 Hall event 1 0 1 1
 Hall event 2 0 0 1
-Hall event 2 1 1 1
-Hall event 3 1 0 1
-Hall event 4 1 1 0
 Hall event 4 0 1 0
-Hall event 5 1 0 0
 Hall event 6 0 0 0
-Hall event 7 0 0 1
-Hall event 7 1 0 1
-Hall event 7 1 0 0
-Hall event 7 0 0 0
+Hall event 8 0 0 1
+Hall event 9 0 0 0
+Hall event HE wheel passed
+Hall event motion passed
+Hall event calibration passed

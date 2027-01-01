@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT
+#include <dt-bindings/zmk/hall_move.h>
+
+/ {
+    behaviors {
+        hall_move: hall_move {
+            compatible = "cormoran,behavior-hall-move";
+            #binding-cells = <2>;
+            display-name = "Hall Move";
+        };
+    };
+};

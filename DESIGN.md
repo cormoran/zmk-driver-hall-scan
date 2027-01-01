@@ -1,58 +1,75 @@
-# Dual-stage Hall scanner
+# Hall Scan design
 
-A. Start from the custom Studio template. Use its ZMK fork with the current
-response buffers and event relay. Build in an isolated shared West profile.
+## One position per switch
 
-B. A backend presents a complete array of 12-bit samples in local slot order
-(A then B, skip holes). A different ADC multiplexer can provide the same API.
-DT owns wiring, fallback endpoints and timing. The kscan driver normalizes
-either polarity, rejects clipped samples and narrow spans, and emits ordinary
-row 0 (shallow) and row 1 (deep) changes. Local column is the dense key index.
-Deep retains shallow. Release in reverse order with 2 percentage points of
-hysteresis. Invalid data releases both positions. The keyboard owns its wiring,
-layout and transform. The scanner queries the active ZMK transform to map
-both stages to Studio positions.
+A [sensor backend](docs/hardware.md) owns wiring, timing and ADC conversion.
+The scanner consumes a frame in local column order. The active physical
+layout maps row 0 to ZMK positions. Switching layouts disables the previous
+scanner, so all layouts on one MCU can share a worker and ADC workspace.
 
-C. Central owns global and per-key threshold pairs in percent, 25/75 by
-default. Keys 1..40 are central and 41..80 peripheral, 0 means global.
-Persist explicit edits with Zephyr settings when enabled. Use one atomic pair
-per record and a dedicated secured RPC for cross-field validation. Sync a
-complete peripheral bank by split relay periodically for reconnects. No raw
-scan traffic across the link when monitoring is off.
+The primary contact follows ZMK's normal keymap path. The central invokes
+an optional extra behavior directly through ZMK's behavior API. This keeps
+layer and combo positions stable even when a user adds a second action.
+The extra binding applies across layers. Edits to a held extra are rejected.
 
-Studio Request.request_type and Response.response_type are protobuf oneofs.
-Each get, set, clear or stream request has a matching response message.
-Get, set and clear return effective Thresholds including inheritance and
-persistence. Stream acknowledges enabled and floor for both halves.
-Invalid or missing operations return ErrorResponse with a negative errno.
-Require 3 <= shallow < deep <= 100. STREAM uses an independent inclusive
-0..100 floor and a renewable 10 s lease. Each notification is one half's
-snapshot (0..100 percent, 254 fault, 255 below floor) at 20 Hz when active,
-including one clearing snapshot on release. Bound packets to 40 keys and
-require RX/TX >= 128. No devices means empty telemetry. Web UI edits one
-pair, resets inheritance and renders live bars. Keep the codec stable.
+Independent contacts track their own transitions. Exclusive mode defers
+the shallower action so a deeper press can win without sending a key that
+would need to be retracted. Either binding can be the shallow one. The
+choice holds until travel drops below the shallow release point. A fault
+or calibration cancels a pending tap.
 
-D. Diagnostics uses a separate 10 s lease. The browser briefly requests
-positions_only pages on connection, then subscribes to measurements only
-while the ADC panel is open. Each side cycles through up to eight sensors
-per 60 ms page. Snapshot.sensors consists of little-endian 16-bit sample,
-release and bottom codes, followed by one byte each for shallow position,
-deep position, travel and fault. Position 255 means unmapped. Snapshot.count
-is the active sensor count on that side. Backends return zero for the full
-frame or a positive active count for a shorter layout. A negative error
-invalidates the frame.
+## From samples to motion
 
-StartCalibration, SaveCalibration and CancelCalibration target first_key
-1 or 41. Peripheral acknowledgements confirm dispatch. Observe phase
-(0 idle, 1 startup, 2 release, 3 capture), saved and result on that side
-for completion. Each MCU validates a complete draft before writing a single
-versioned settings record. Release sampling requires at least five frames
-with a spread of at most 32 counts. Capture keeps the largest excursion
-supported by two consecutive samples in the same direction. Recalibrate
-after changing the switch order or reordering layout indices.
+Calibration and diagnostics use raw ADC values. The scanner checks for
+clipping before filtering to avoid masking a fault. A bad sample releases
+the affected switch and resets its filter. A failed frame releases the half.
 
-E. Test both sample polarities, stage ordering, invalid data, lease and
-threshold boundaries, exact GPIO sequence, split and Studio paths, Web
-loader stability and both build bases. Verify on hardware before deployment
-by measuring bus release and settling, checking ADC rails and recording each
-key's released and bottom codes. The provisional 10/3 us timings are tunable.
+The scanner normalizes filtered samples against calibrated endpoints,
+applies the response curve and rescales the range between dead zones.
+Contacts, the monitor and Hall Move share this travel value. Local height
+events use travel before dead zones to preserve physical distance.
+
+Hall Move resolves the source through the matrix transform or the extra
+action's Hall ID. Each output has its own timer. Inputs on each axis add
+or cancel, with fractional counts carried into the next tick. Physical
+release stops motion even if Studio replaced the binding. Disabling the
+scanner clears motion and fractional remainders.
+
+## Calibration belongs to the scanning half
+
+Each MCU stores endpoints per layout in sensor order. Startup measures
+a fresh release point and keeps the saved bottom. Only unstable or invalid
+channels retry. Startup corrections and slow drift stay in RAM to avoid
+flash wear.
+
+Each half gates key and pointer events until zeroing and required
+calibration are complete. Live ADC inspection also closes this gate so
+test presses cannot type into the editor. Position discovery and ordinary
+travel monitoring leave it open. Resuming requires all keys below 3%
+for 100 ms.
+
+A save validates both the measured range and the rounded representation.
+An explicit partial save preserves other keys. The MCU applies the new
+profile only after a successful write. The web client verifies the layout,
+token and stored values before offering undo or redo.
+
+## Settings and split traffic
+
+The central owns bindings and [sparse settings](docs/reference.md#storage).
+Unmodified keys inherit defaults without a per-key record. A scan reads
+each settings page once for thresholds, polarity and exclusive timing.
+
+The peripheral starts with defaults. It receives effective thresholds and
+tuning from one snapshot. Sending tuning 350 ms later gives the Bluetooth
+queue time to drain. Each event can require six writes at the default MTU,
+and the default queue holds ten.
+
+Primary events use the standard split transport. Extra contacts use a
+separate bitmap with periodic refresh so the central can release stale
+actions after a lost connection. If the transition queue overflows, the
+worker reconciles final states. Intermediate taps may be lost.
+
+Pointer movement, travel monitoring and ADC diagnostics use independent
+subscriptions. Each expires without renewal. A dropped browser connection
+therefore cannot keep diagnostics active indefinitely, and Hall Move works
+without a connected browser.

@@ -28,3 +28,13 @@ properties:
     type: int
     default: 2
     description: Delay between complete frames in milliseconds
+  wait-period-press:
+    type: int
+    description: Active frame delay in ms, overrides poll-ms
+  wait-period-idle:
+    type: int
+    description: Optional frame delay in ms after one second at rest
+  switch-height:
+    type: int
+    default: 0
+    description: Full stroke in micrometers for optional HE output, 0 disables

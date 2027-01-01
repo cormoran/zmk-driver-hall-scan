@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <cormoran/hall/core.h>
 #include <cormoran/hall/diagnostics.h>
+#include <cormoran/hall/tuning.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -28,25 +29,36 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 // changes.
 struct hall_levels {
     uint8_t source, count, floor;
-    uint8_t values[HALL_KEYS];
+    uint8_t values[HALL_KEYS], contacts[(HALL_KEYS + 3) / 4], interval;
 };
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
+_Static_assert(sizeof(struct hall_pair) == 2, "Unexpected Hall relay layout");
 struct hall_config {
-    uint8_t source, floor;
+    uint8_t source, floor, interval;
     uint16_t remaining_ms;
     struct hall_pair pairs[HALL_KEYS];
 };
 
+// A separate packet keeps both payloads within the 128-byte relay budget.
+struct hall_tuning_update {
+    uint8_t source;
+    struct hall_tuning profile;
+};
+_Static_assert(sizeof(struct hall_tuning_update) == 92, "Unexpected Hall tuning relay layout");
+ZMK_EVENT_DECLARE(hall_tuning_update);
+ZMK_EVENT_IMPL(hall_tuning_update);
+ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(hall_tuning_update, Ht2, source)
 ZMK_EVENT_DECLARE(hall_config);
 ZMK_EVENT_IMPL(hall_config);
 ZMK_EVENT_DECLARE(hall_levels);
 ZMK_EVENT_IMPL(hall_levels);
-ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(hall_config, Hc1, source)
-ZMK_RELAY_EVENT_PERIPHERAL_TO_CENTRAL(hall_levels, Hv1, source)
+ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(hall_config, Hc4, source)
+ZMK_RELAY_EVENT_PERIPHERAL_TO_CENTRAL(hall_levels, Hv2, source)
 #if HALL_PERIPHERAL
-ZMK_RELAY_EVENT_HANDLE(hall_config, Hc1, source)
+ZMK_RELAY_EVENT_HANDLE(hall_config, Hc4, source)
+ZMK_RELAY_EVENT_HANDLE(hall_tuning_update, Ht2, source)
 #else
-ZMK_RELAY_EVENT_HANDLE(hall_levels, Hv1, source)
+ZMK_RELAY_EVENT_HANDLE(hall_levels, Hv2, source)
 #endif
 #endif
 
@@ -59,12 +71,16 @@ static struct hall_levels remote;
 static int64_t last_remote;
 #endif
 
-void hall_publish(const uint8_t *levels, uint8_t count) {
+void hall_publish(const uint8_t *levels, const uint8_t *stages, uint8_t count) {
     if (count > HALL_KEYS) {
         return;
     }
     k_spinlock_key_t key = k_spin_lock(&lock);
     local.count = count;
+    memset(local.contacts, 0, sizeof(local.contacts));
+    if (stages)
+        for (int i = 0; i < count; i++)
+            local.contacts[i / 4] |= (stages[i] & 3u) << (2 * (i % 4));
     memcpy(local.values, levels, count);
     k_spin_unlock(&lock, key);
 }
@@ -78,6 +94,7 @@ static bool filter(struct hall_levels *frame, bool *visible) {
             active = true;
         } else {
             frame->values[i] = UINT8_MAX;
+            frame->contacts[i / 4] &= ~(3u << (2 * (i % 4)));
         }
     }
     bool send = active || *visible;
@@ -101,7 +118,7 @@ static void report(struct k_work *work) {
     static bool remote_visible;
     struct hall_levels other = remote;
     // A dropped final relay packet or a disconnected half must also clear the UI.
-    if (now - last_remote > 200 || other.floor != frame.floor) {
+    if (now - last_remote > 4 * frame.interval || other.floor != frame.floor) {
         memset(other.values, UINT8_MAX, sizeof(other.values));
     }
 #endif
@@ -112,18 +129,18 @@ static void report(struct k_work *work) {
         frame.source = ZMK_RELAY_EVENT_SOURCE_SELF;
         raise_hall_levels(frame);
 #elif IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
-        hall_notify(1, frame.values, frame.count);
+        hall_notify(1, frame.values, frame.contacts, frame.count);
 #endif
     }
 #if HALL_CENTRAL && IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
     if (filter(&other, &remote_visible)) {
-        hall_notify(HALL_KEYS + 1, other.values, other.count);
+        hall_notify(HALL_KEYS + 1, other.values, other.contacts, other.count);
     }
 #endif
-    k_work_schedule(&report_work, K_MSEC(50));
+    k_work_schedule(&report_work, K_MSEC(frame.interval));
 }
 
-static void set_lease(uint16_t duration_ms, uint8_t floor) {
+static void set_lease(uint16_t duration_ms, uint8_t floor, uint8_t interval) {
     int64_t now = k_uptime_get();
     k_spinlock_key_t key = k_spin_lock(&lock);
 #if HALL_CENTRAL && IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
@@ -132,6 +149,7 @@ static void set_lease(uint16_t duration_ms, uint8_t floor) {
     }
 #endif
     local.floor = floor;
+    local.interval = interval;
     expires = now + duration_ms;
     k_spin_unlock(&lock, key);
     if (duration_ms) {
@@ -139,15 +157,15 @@ static void set_lease(uint16_t duration_ms, uint8_t floor) {
     }
 }
 
-void hall_stream(bool enabled, uint8_t floor) {
-    set_lease(enabled ? STREAM_LEASE_MS : 0, floor);
+void hall_stream(bool enabled, uint8_t floor, uint8_t interval) {
+    set_lease(enabled ? STREAM_LEASE_MS : 0, floor, interval);
     hall_sync();
 }
 
 #if IS_ENABLED(CONFIG_ZMK_HALL_STUDIO_RPC)
 static int on_lock(const zmk_event_t *eh) {
     if (as_zmk_studio_core_lock_state_changed(eh)->state == ZMK_STUDIO_CORE_LOCK_STATE_LOCKED) {
-        hall_stream(false, 0);
+        hall_stream(false, 0, 50);
         hall_command(WATCH, 0, false);
     }
     return ZMK_EV_EVENT_BUBBLE;
@@ -157,20 +175,28 @@ ZMK_SUBSCRIPTION(hall_lock, zmk_studio_core_lock_state_changed);
 #endif
 
 #if HALL_CENTRAL
+// Both callbacks run on the system workqueue. Relay the same snapshot in two packets.
+static struct hall_tuning_update pending_tuning = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
+static void sync_tuning(struct k_work *work) { raise_hall_tuning_update(pending_tuning); }
+static K_WORK_DELAYABLE_DEFINE(tuning_work, sync_tuning);
+
 static void sync_config(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(sync_work, sync_config);
 
 static void sync_config(struct k_work *work) {
     struct hall_config config = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
-    for (int i = 0; i < HALL_KEYS; i++) {
-        config.pairs[i] = hall_get(HALL_KEYS + 1 + i);
-    }
+    hall_read_bank(HALL_PEER, config.pairs, &pending_tuning.profile);
     int64_t now = k_uptime_get();
     k_spinlock_key_t key = k_spin_lock(&lock);
     config.floor = local.floor;
+    // Bound the split link to 20 Hz even at the fastest local rate.
+    config.interval = local.interval < 50 ? 50 : local.interval;
     config.remaining_ms = CLAMP(expires - now, 0, STREAM_LEASE_MS);
     k_spin_unlock(&lock, key);
     raise_hall_config(config);
+    // At the default ATT MTU these two events need six writes each.
+    // Give the split queue time to drain before sending the second one.
+    k_work_reschedule(&tuning_work, K_MSEC(350));
     // Resend the complete effective bank to recover from a missed edit or reconnect.
     k_work_schedule(&sync_work, K_SECONDS(2));
 }
@@ -205,28 +231,39 @@ void hall_sync(void) {}
 #endif
 
 #if HALL_PERIPHERAL
+static int receive_tuning(const zmk_event_t *eh) {
+    hall_tuning_import(&as_hall_tuning_update(eh)->profile);
+    return ZMK_EV_EVENT_HANDLED;
+}
+ZMK_LISTENER(hall_receive_tuning, receive_tuning);
+ZMK_SUBSCRIPTION(hall_receive_tuning, hall_tuning_update);
+
 static int receive_config(const zmk_event_t *eh) {
     const struct hall_config *ev = as_hall_config(eh);
-    if (ev->floor > 100 || ev->remaining_ms > STREAM_LEASE_MS) {
+    if (ev->interval < 50 || ev->interval > 250 || ev->floor > 100 ||
+        ev->remaining_ms > STREAM_LEASE_MS) {
         return ZMK_EV_EVENT_HANDLED;
     }
-    // Log only the first changed pair, avoiding chatter on repeated snapshots.
-    uint8_t changed = 0;
+    struct hall_pair previous[HALL_KEYS];
+    struct hall_tuning tuning;
+    if (IS_ENABLED(CONFIG_ZMK_LOG_LEVEL_DBG))
+        hall_read_bank(HALL_LOCAL, previous, &tuning);
+    if (!hall_import(ev->pairs))
+        return ZMK_EV_EVENT_HANDLED;
     if (IS_ENABLED(CONFIG_ZMK_LOG_LEVEL_DBG)) {
         for (int i = 0; i < HALL_KEYS; i++) {
-            struct hall_pair old = hall_get(HALL_KEYS + 1 + i);
-            if (old.shallow != ev->pairs[i].shallow || old.deep != ev->pairs[i].deep) {
-                changed = HALL_KEYS + 1 + i;
-                break;
-            }
+            struct hall_pair p = ev->pairs[i];
+            if (previous[i].primary == p.primary && previous[i].extra == p.extra &&
+                previous[i].polarity == p.polarity)
+                continue;
+            uint8_t rapid = tuning.rapid[i];
+            LOG_DBG("Hall key %u thresholds %u/%u polarity %u rapid %u/%u interval %u",
+                    HALL_KEYS + 1 + i, p.primary, p.extra, p.polarity, rapid >> 4, rapid & 15,
+                    ev->interval);
+            break;
         }
     }
-    hall_import(ev->pairs);
-    if (changed) {
-        struct hall_pair updated = hall_get(changed);
-        LOG_DBG("Hall key %u thresholds %u/%u", changed, updated.shallow, updated.deep);
-    }
-    set_lease(ev->remaining_ms, ev->floor);
+    set_lease(ev->remaining_ms, ev->floor, ev->interval);
     return ZMK_EV_EVENT_HANDLED;
 }
 ZMK_LISTENER(hall_receive_config, receive_config);

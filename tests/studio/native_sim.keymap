@@ -10,14 +10,36 @@
         compatible = "cormoran,hall-kscan";
         sensor = <&fake_hall>;
         released = <1000 3000>;
-        bottom = <2000 2000>;
-        poll-ms = <1>;
+        bottom = <2000 4000>;
+        wait-period-press = <1>;
+        wait-period-idle = <5>;
+        switch-height = <4000>;
     };
 };
 
 &kscan {
     events = <
-        ZMK_MOCK_PRESS(0,0,650)
+        ZMK_MOCK_PRESS(0,0,1700)
         ZMK_MOCK_RELEASE(0,0,10)
     >;
+};
+
+#include <behaviors/hall_move.dtsi>
+
+/ {
+    fast: fast {
+        compatible = "cormoran,hall-input";
+        device-id = <3>;
+        display-name = "Fast";
+        interval-ms = <5>;
+        max-step = <20>;
+    };
+
+    slow: slow {
+        compatible = "cormoran,hall-input";
+        device-id = <9>;
+        display-name = "Fine";
+        interval-ms = <20>;
+        max-step = <4>;
+    };
 };

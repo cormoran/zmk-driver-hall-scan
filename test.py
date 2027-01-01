@@ -91,7 +91,13 @@ class WestCommandsTests(unittest.TestCase):
                 check=True,
             )
             subprocess.run([exe], check=True)
-        for case in ("hardware/test_chain.py", "host/test_stream.py"):
+        for case in (
+            "hardware/test_chain.py",
+            "hardware/test_mux.py",
+            "host/test_stream.py",
+            "host/test_actions.py",
+            "host/test_move.py",
+        ):
             subprocess.run(["python3", THIS_DIR / "tests" / case], check=True)
 
     def test_zmk_build(self):
@@ -131,6 +137,7 @@ class WestCommandsTests(unittest.TestCase):
                         "CONFIG_ZMK_STUDIO=y",
                         "CONFIG_ZMK_HALL_STUDIO_RPC=y",
                         "# CONFIG_ZMK_STUDIO_LOCKING is not set",
+                        "CONFIG_ZMK_HALL_TEST_LEVELS=y",
                     ],
                     device=[],
                 ),
@@ -147,6 +154,13 @@ class WestCommandsTests(unittest.TestCase):
                         "CONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048",
                     ],
                     device=[],
+                ),
+                "hall_mux_nrf": ConfigAndDeviceTree(
+                    config=["CONFIG_ZMK_HALL=y", "CONFIG_ADC=y", "CONFIG_GPIO=y"],
+                    device=[
+                        "DT_COMPAT_HAS_OKAY_cormoran_hall_multiplexer",
+                        "DT_COMPAT_HAS_OKAY_cormoran_hall_kscan",
+                    ],
                 ),
                 "hall_chain_nrf": ConfigAndDeviceTree(
                     config=["CONFIG_ZMK_HALL_STUDIO_RPC=y", "CONFIG_ADC=y"],

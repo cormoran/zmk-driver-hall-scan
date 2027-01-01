@@ -1,67 +1,74 @@
 # Hall Scan web app
 
-Open the app over HTTPS or on localhost in Chrome or Edge. Connect to the
-central over USB or Bluetooth and unlock Studio to load the global thresholds.
-Use the same revision of the [firmware](../README.md) and the web app.
+Use Chrome or Edge over HTTPS or [localhost](../docs/development.md).
+Match the app to your [firmware](../README.md). Connect the central with a
+USB data cable, choose **USB で接続** and unlock Studio. Bluetooth also
+works in supported browsers.
 
-## Set thresholds
+Desktop prefers Web Serial. Android Chrome uses WebUSB. If the port is
+busy, close other Studio tabs and serial terminals before reconnecting.
 
-The keyboard view uses the active Studio physical layout, layer bindings
-and each scanner's matrix transform. The two legends show shallow and deep
-bindings. Select another layer to inspect it. Refresh the layout after
-changing it in Studio or connecting a missing half. Key numbers remain
-available when layout metadata is missing.
+## Calibrate
 
-Select a key to override the global shallow and deep thresholds. Clear its
-override to follow the global settings again. The app displays a warning
-when settings are stored only in RAM.
+1. Release every switch. Open **生 ADC・校正**. This panel pauses magnetic
+   keys and pointer movement. Select a key to compare raw and filtered ADC.
+2. Leave **磁気スイッチの極性** on automatic unless you need to force
+   rising or falling readings. Apply any change before measuring.
+3. Choose **校正開始** for one half. Wait for the 500 ms release measurement,
+   then press each switch fully, one at a time. Green indicates enough travel.
+4. Choose **保存** and wait for **保存済み**. Repeat for the other half.
+   Close the panel and release all switches for at least 100 ms.
 
-Key IDs 1–40 belong to the central and 41–80 to the peripheral. Within each
-range, IDs follow the backend's local column order. The keyboard's active
-ZMK layout supplies the corresponding key positions and legends. Unused
-IDs in each range stay reserved.
+**Keys still muted?** Check the flagged key below the keyboard. Release it
+and retry. Readings of 0 or 4095 indicate clipping or an ADC fault. Check
+[wiring and timing](../docs/hardware.md#timing-and-calibration) before retrying.
+**測定できたキーだけ保存** keeps previous values for failed keys. If calibration
+is required, every active key needs saved endpoints before that half can type.
+
+## Edit or restore calibration
+
+- Select a key to compare **保存値** (stored) and **適用中** (live).
+  Choose **このキーだけ再校正** or enter released and bottom values
+  (1–4094). You can copy live readings. Check rounding before **このキーを保存**.
+- **このキーをリセット** restores board defaults. Clear old endpoints before
+  measuring a replacement switch. After a timeout, check stored values first.
+- Cancel or wait three minutes to discard a draft. Undo and redo cover one
+  confirmed change per half in the current browser session.
+- Export each half after all readings arrive. Restore only on the same board
+  and layout. JSON replaces that half's saved endpoints, clearing entries
+  marked `null`. It excludes live corrections, polarity and bindings.
+
+## Set actions
+
+Select a layer to inspect its bindings. Set the global threshold (3–100%)
+or select a key to override it. Polarity can also be overridden per key.
+Refresh after reconnecting a missing half.
+
+For an extra action, choose a behavior and parameters. With A at 40%,
+Shift at 20% fires first, while Shift at 70% fires second. Thresholds must
+differ. By default both actions remain active at full travel.
+
+Enable **浅押しと深押しのどちらか一方だけ発動** to choose one action.
+Reaching the deeper threshold within the selected window (1–250 ms)
+selects it. Otherwise the shallow action fires at the deadline or on earlier release.
+
+For [Hall Move](../docs/hardware.md#hall-move), select an output and direction.
+Press farther for faster motion. Set the primary to None if it should stay silent.
+
+## Tune travel and Rapid Trigger
+
+Open **入力補正・ラピッドトリガー** under **全キー共通**. Adjust filtering,
+stroke, response curve and dead zones, then press **入力補正を反映**.
+Use the [signal settings](../docs/reference.md#signal-processing) for ranges.
+
+Rapid Trigger releases the primary after a rise from the deepest point
+and reactivates it after a descent from the shallowest point. Full release
+resets the cycle. Select a key to override or disable it. Clear the override
+to inherit again. Apply with **ラピッドトリガーを反映**.
 
 ## Monitor travel
 
-Set a reporting threshold and start the monitor. This threshold is independent
-of the actuation thresholds. The monitor shows keys at or above the selected
-value and flags calibration or measurement faults. Use 0% to see all keys.
-
-Each key fills from the bottom in proportion to travel. Open **生 ADC・校正**
-to see raw 12-bit readings instead of the second legend. Select a key to see
-both endpoints and its travel. Follow the [calibration steps](../README.md#calibrate-each-switch)
-to measure and save one half at a time.
-
-Travel updates arrive about every 50 ms. The app renews the subscription
-every four seconds. The firmware stops sending updates ten seconds after
-the last renewal.
-
-## Run locally
-
-Install Node.js 24, Git and `protoc`. From the `web` directory, run the
-following commands and open the local URL printed by Vite.
-
-```sh
-NPM_CONFIG_ALLOW_GIT=all npm ci
-npm run generate
-npm run dev
-```
-
-## Verify changes
-
-The TypeScript types are generated from [the protobuf definitions](../proto).
-Run these checks from the `web` directory.
-
-```sh
-npm run lint
-npm test -- --runInBand
-VITE_BASE=/ npm run build
-VITE_BASE=/zmk-driver-hall-scan/ npm run build
-```
-
-Run the Renode end-to-end test from the module root after building the
-`web_e2e` firmware.
-
-```sh
-west zmk-web-e2e --elf build/web_e2e/zephyr/zmk.elf -- npm --prefix web run e2e
-```
+Choose a reporting threshold (0% shows all keys) and **通知間隔** (25–250 ms,
+default 50 ms). Start monitoring to see travel fill each key from below.
+This leaves typing enabled. **標準** and **追加** show active contacts.
+Peripheral updates are at least 50 ms apart. Short taps may fall between samples.

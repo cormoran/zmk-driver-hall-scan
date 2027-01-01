@@ -10,6 +10,23 @@
         "subsystemIndex": 0,
         "payload": {
           "$type": "cormoran.hall.Request",
+          "setTuning": {
+            "key": 41,
+            "tuning": {
+              "press": 2,
+              "release": 5
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "custom": {
+      "call": {
+        "subsystemIndex": 0,
+        "payload": {
+          "$type": "cormoran.hall.Request",
           "diagnostics": {
             "enabled": true
           }
@@ -36,10 +53,41 @@
         "subsystemIndex": 0,
         "payload": {
           "$type": "cormoran.hall.Request",
+          "setCalibration": {
+            "key": 41,
+            "count": 1,
+            "endpoints": "Prs=",
+            "token": 7
+          }
+        }
+      }
+    }
+  },
+  {
+    "custom": {
+      "call": {
+        "subsystemIndex": 0,
+        "payload": {
+          "$type": "cormoran.hall.Request",
+          "stream": {
+            "enabled": true,
+            "floor": 70,
+            "intervalMs": 100
+          }
+        }
+      }
+    }
+  },
+  {
+    "custom": {
+      "call": {
+        "subsystemIndex": 0,
+        "payload": {
+          "$type": "cormoran.hall.Request",
           "set": {
             "key": 41,
-            "shallow": 31,
-            "deep": 82
+            "primary": 31,
+            "polarity": 2
           }
         }
       }

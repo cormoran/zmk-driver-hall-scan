@@ -1,17 +1,24 @@
 # zmk-driver-hall-scan
 
-Use two standard ZMK key positions for each magnetic switch. Assign a behavior
-to a shallow press and another to a deep press, then adjust their actuation
-thresholds in the [web app](web/README.md). On a split keyboard, each MCU
-scans its own sensors and sends key events through ZMK's usual input path.
+Hall Scan gives each magnetic switch one standard ZMK keymap position.
+Set a global threshold, override individual keys, or add a second action
+at a shallower or deeper point. Each half scans its own sensors.
+
+**Already flashed?** [Connect and calibrate](web/README.md) before typing.
+Keep all switches released at startup and after changing layouts.
+
+| Goal | Guide |
+| --- | --- |
+| Build a keyboard | [Firmware setup](#add-the-module) · [Wiring and timing](docs/hardware.md) |
+| Adjust keys or inspect ADC readings | [Web controls](web/README.md) |
+| Move or scroll with key travel | [Hall Move](docs/hardware.md#hall-move) |
+| Extend the module | [Design](DESIGN.md) · [Protocol and storage](docs/reference.md) · [Tests](docs/development.md) |
 
 ## Add the module
 
-Use a ZMK build with custom Studio RPC and split event relay support. The
-module tests use the `main+custom-studio-protocol` branch of
-[cormoran/zmk](https://github.com/cormoran/zmk), tested at `1e342d5`.
-Add this entry to the `projects` list in your keyboard's West manifest and
-update the dependencies.
+Use a ZMK build with custom Studio RPC and split event relay support.
+See the [test manifest](west/west-test-isolated.yml) for compatible dependencies.
+Add this project to your West manifest, then update your dependencies.
 
 ```yaml
 - name: zmk-driver-hall-scan
@@ -20,17 +27,14 @@ update the dependencies.
   import: true
 ```
 
-For reproducible builds, replace `main` with a tested commit. Use the same
-revision for the firmware and web app. The current protocol uses a separate
-request and response for each operation in a protobuf `oneof`. It is
-incompatible with the earlier flat message format.
+Pin a tested revision for reproducible builds. Keep both halves and the
+web app on matching versions.
 
-### Configure a split keyboard
+## Configure the firmware
 
-Either half can be the central. Add the following settings to your split
-configuration and keep peripheral positions within the transport bitmap.
-Choose a split transport that leaves the scanner pins free. For a standalone
-keyboard, omit the split settings.
+Either half can be the central. Choose a split transport that leaves the
+scanner pins free. For standalone builds, omit the split relay and apply
+the central settings locally.
 
 ```ini
 # Both halves
@@ -45,16 +49,20 @@ CONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128
 CONFIG_ZMK_STUDIO_RPC_TX_BUF_SIZE=128
 ```
 
-For USB, add the `studio-rpc-usb-uart` snippet to the central build. Bind
-`&studio_unlock` to an accessible key so you can unlock Studio.
+For USB, add the `studio-rpc-usb-uart` snippet on the central.
+Enable persistent settings on each half to save calibration.
 
-### Select the hardware and layout
+**Plan how to unlock Studio before flashing.** With persistent settings,
+`CONFIG_ZMK_HALL_REQUIRE_CALIBRATION` defaults to enabled. Magnetic keys
+stay muted until every active switch on that half has saved endpoints
+and a stable zero. Put `&studio_unlock` on a nonmagnetic control or use
+an unlocked build for initial setup.
 
-Define the ADC channels, sensor wiring, layout and matrix transform in your
-keyboard's shield. Reference a device implementing the Hall backend API
-from the [scanner node](dts/bindings/cormoran,hall-kscan.yaml). For example,
-given a backend with the label `my_sensor` and an existing physical layout
-called `my_layout`, connect them in the shield overlay.
+## Connect the scanner
+
+Define the ADC channels and a [sensor backend](docs/hardware.md) in the
+shield. Point each physical layout at its scanner or composite. For an
+existing backend named `my_sensor` and layout named `my_layout`, use
 
 ```dts
 / {
@@ -69,110 +77,35 @@ called `my_layout`, connect them in the shield overlay.
 };
 ```
 
-For a shared-clock shift register with active-low sleep lines, use the
-[sleep-chain binding](dts/bindings/cormoran,sleep-chain.yaml). Set
-`chain-bits` to the number of outputs. Each set bit in `slot-mask` selects
-one sensor on ADC A. Set the corresponding bit in `second-mask` when
-the same output also selects a sensor on ADC B. Columns follow increasing
-slot order, A before B, skipping unused inputs.
+Map row 0 in local sensor order, one column per switch. Keep peripheral
+positions within the split transport bitmap. Bind the primary action in
+the normal keymap. A web-configured extra action applies across layers
+without taking another position.
 
-## Assign behaviors
+## First use
 
-Map two positions per magnetic switch in the keyboard's matrix transform.
-Row 0 is shallow and row 1 is deep. Both rows use the same local column.
-A deeper press keeps the shallow behavior active. Release events occur in
-reverse order even when a single scan crosses both thresholds.
+1. Flash the firmware. Leave all keys released while the scanner finds zero.
+2. [Calibrate each half](web/README.md#calibrate) for the active layout.
+3. Try the default 25% actuation point, then [adjust individual keys](web/README.md#set-actions).
 
-For example, bind the shallow position to `&kp LSHIFT` and its deep position
-to `&kp A`. A shallow press holds Shift and a deep press sends Shift+A.
-If the shallow binding types a character, that character is sent before the
-deep action. To use only one stage, assign `&none` to the other position.
+**Upgrading from the two-row layout?** Remove the extra row from the
+layout, transform and keymap. Reset any saved Studio keymap that uses the
+old numbering. Recalibrate after reordering switches or layout indices.
 
-## Switch layouts
+## Acknowledgments and licensing
 
-On a board with multiple physical layouts, set the standard `kscan` phandle
-on each `zmk,physical-layout` to the scanner or composite for that layout.
-Each `cormoran,hall-kscan` references its own sensor backend. ZMK disables
-the previous scanner before enabling the next. A single worker and ADC
-workspace serve all layouts on the MCU.
+Thank you to **cr3eperall** for
+[zmk-feature-hall-effect](https://github.com/cr3eperall/zmk-feature-hall-effect/tree/5ecb1253dc44dcf254bb6707093ebb24f1c6da24).
+Its signal processing, adjustable actuation, Rapid Trigger, mouse forwarding,
+and multiplexer design informed this module. The optional HE output follows
+its vendor event type, row/column encoding and height convention.
+Copyright (c) 2025 cr3eperall. The [original MIT license and copyright
+notice](LICENSES/zmk-feature-hall-effect.txt) are included with this module.
+Hall Scan is distributed under the [MIT license](LICENSE).
 
-## Calibrate each switch
-
-Leave all switches up for the first 500 ms after boot or a layout change.
-The scanner averages stable readings for each switch. With a saved profile,
-a shift exceeding 5% of the calibrated span or an unstable reading keeps the
-previous release point. A key held on the first boot cannot reliably be
-distinguished from a resting key. The DT defaults of 1000 and 3000 are
-placeholders. Calibrate before relying on actuation.
-
-1. Connect the [web app](web/README.md) to the central and unlock Studio.
-   Open **生 ADC・校正**. Select a key to inspect its 12-bit sample, released
-   value, bottom value and normalized travel.
-2. With all keys released, select **校正開始** for one half. Wait for the
-   500 ms release measurement to finish. Magnetic key events on that half
-   pause during calibration.
-3. Press every switch on that half fully, one at a time. A green key means
-   sufficient excursion was detected. You can press it further to refine
-   its endpoint. Both increasing and decreasing signals work. A clipped
-   sensor requires cancelling and restarting after fixing the issue.
-4. Select **保存** after all keys register. Wait for **保存済み** on that
-   half. Repeat on the other half. Each MCU stores one complete record per
-   active layout via Zephyr settings. Storage must be enabled on each MCU.
-   **キャンセル** and the three-minute timeout discard the draft.
-
-At rest, after one second within 1% of the span, the release point can
-follow drift by one ADC count every 250 ms. Drift and automatic startup
-adjustments stay in RAM. Manual saves are the only calibration flash writes.
-
-Each saved endpoint uses one byte. A code from 0 to 255 represents the
-midpoint of a 16-count ADC bin, with at most eight counts of rounding.
-The web monitor, drift correction and rail checks use the original 12-bit
-samples. The firmware reads older 12-bit profiles and writes the compact
-format on the next explicit save. When downgrading, recalibrate.
-
-The scanner converts `(sample - released) / (bottom - released)` to an integer
-percentage clamped to 0–100%. A calibration span below `min-span` (64 counts
-by default), an ADC rail value (0 or 4095), or a failed reading releases the
-affected key and reports a fault in the monitor. A failed frame releases all
-keys on that half. Check for sensor saturation within the ADC range manually.
-
-Measure the time for the sensor output to settle and for the bus to return
-to high impedance. Adjust `settle-us` and `release-us` on the sleep-chain node.
-The initial 10 µs and 3 µs values are provisional. The scanner waits
-`poll-ms` (2 ms by default) after each frame.
-
-## Adjust thresholds and monitor travel
-
-[Start the web app](web/README.md) and connect to the central in Chrome or
-Edge. The default shallow and deep thresholds are 25% and 75%. Set the
-shallow threshold to at least 3% and the deep threshold above it, up to 100%.
-Each stage releases when travel falls below its threshold minus two percentage
-points. Clear a per-key override to restore the global thresholds.
-
-The central saves changes when persistent storage is available. The peripheral
-starts with defaults and applies the central's settings after synchronization.
-
-When starting the monitor, choose a separate reporting threshold. While a key
-meets or exceeds it, the firmware reports travel about every 50 ms. Set it to
-0% to show all keys. When the last key drops below the threshold, the firmware
-sends one clearing update. Monitoring expires within about 10 seconds of the
-last renewal from the browser. The firmware does not store travel reports.
-
-## Development and testing
-
-For another circuit, implement [hall_backend_api](include/cormoran/hall/backend.h)
-and reference the device in the scanner's `sensor` property. Return one frame
-of 12-bit samples in local column order per scan. The supplied backend handles
-SLEEP control in [sleep_chain.c](src/sleep_chain.c). See the
-[design notes](DESIGN.md) and [test manifest](west/west-test-isolated.yml).
-
-```sh
-python3 -m unittest
-west zmk-renode-test tests/renode --mode wired-split \
-  --elf build/usb_wired_central/zephyr/zmk.elf \
-  --peripheral-elf build/usb_wired_peripheral/zephyr/zmk.elf
-west zmk-web-e2e --elf build/web_e2e/zephyr/zmk.elf -- npm --prefix web run e2e
-```
-
-Test firmware includes placeholder calibration and test-specific bindings.
-Use your own shield, keymap and split transport settings on hardware.
+Thanks also to [pukuhei / LiTomNoa](https://github.com/pukuhei/LiTomNoa/tree/438f6e2b7b22017d96196a3da57372b386f3fc07/modules/zmk-driver-kscan-he)
+for the calibration diagnostics, exclusive press timing and live monitoring
+ideas, and to [gohanda11 / zmk-driver-kscan-he](https://github.com/gohanda11/zmk-driver-kscan-he/tree/b4a37e270e33d272c5d8da8598f7d8676a00eb1e)
+for the underlying Hall scanner reference. See the original MIT notices
+for [pukuhei](LICENSES/LiTomNoa.txt) and [gohanda11](LICENSES/zmk-driver-kscan-he.txt).
+Hall Scan keeps its own single [Studio protocol](proto/cormoran/hall/hall.proto).

@@ -1,2 +1,58 @@
 cormoran.hall.Snapshot.levels max_size:40
-cormoran.hall.Snapshot.sensors max_size:80
+cormoran.hall.Snapshot.sensors max_size:48
+cormoran.hall.SetCalibrationRequest.endpoints max_size:80
+cormoran.hall.Snapshot.filtered max_size:8
+cormoran.hall.Snapshot.noise max_size:8
+cormoran.hall.Snapshot.status max_size:4
+cormoran.hall.Snapshot.contacts max_size:10
+
+# Respect declaration order for alignment without unaligned 32-bit access.
+cormoran.hall.Extra sort_by_tag:false
+cormoran.hall.SetRequest sort_by_tag:false
+cormoran.hall.Thresholds sort_by_tag:false
+
+# Explicit per-field widths keep future fields at their declared size.
+cormoran.hall.Polarity packed_enum:true
+
+cormoran.hall.GetRequest.key int_size:IS_8
+cormoran.hall.Extra.threshold int_size:IS_8
+cormoran.hall.Extra.exclusive_ms int_size:IS_8
+cormoran.hall.SetRequest.key int_size:IS_8
+cormoran.hall.SetRequest.primary int_size:IS_8
+cormoran.hall.ClearRequest.key int_size:IS_8
+cormoran.hall.StreamRequest.floor int_size:IS_8
+cormoran.hall.StreamRequest.interval_ms int_size:IS_8
+cormoran.hall.StartCalibrationRequest.first_key int_size:IS_8
+cormoran.hall.StartCalibrationRequest.key int_size:IS_8
+cormoran.hall.StartCalibrationRequest.layout int_size:IS_8
+cormoran.hall.SaveCalibrationRequest.first_key int_size:IS_8
+cormoran.hall.SetCalibrationRequest.key int_size:IS_8
+cormoran.hall.SetCalibrationRequest.layout int_size:IS_8
+cormoran.hall.SetCalibrationRequest.count int_size:IS_8
+cormoran.hall.CancelCalibrationRequest.first_key int_size:IS_8
+cormoran.hall.Thresholds.primary int_size:IS_8
+cormoran.hall.Thresholds.global_primary int_size:IS_8
+cormoran.hall.StreamResponse.floor int_size:IS_8
+cormoran.hall.StreamResponse.interval_ms int_size:IS_8
+cormoran.hall.Snapshot.first_key int_size:IS_8
+cormoran.hall.Snapshot.phase int_size:IS_8
+cormoran.hall.Snapshot.count int_size:IS_8
+cormoran.hall.Snapshot.layout int_size:IS_8
+cormoran.hall.Snapshot.target int_size:IS_8
+cormoran.hall.Snapshot.pending_key int_size:IS_8
+cormoran.hall.Tuning.filter int_size:IS_8
+cormoran.hall.Tuning.top int_size:IS_8
+cormoran.hall.Tuning.bottom int_size:IS_8
+cormoran.hall.Tuning.hysteresis int_size:IS_8
+cormoran.hall.Tuning.curve25 int_size:IS_8
+cormoran.hall.Tuning.curve50 int_size:IS_8
+cormoran.hall.Tuning.curve75 int_size:IS_8
+cormoran.hall.Tuning.press int_size:IS_8
+cormoran.hall.Tuning.release int_size:IS_8
+cormoran.hall.GetTuningRequest.key int_size:IS_8
+cormoran.hall.SetTuningRequest.key int_size:IS_8
+
+cormoran.hall.Extra.behavior_id int_size:IS_16
+cormoran.hall.Snapshot.min_span int_size:IS_16
+cormoran.hall.Tuning.stroke_um int_size:IS_16
+cormoran.hall.Snapshot.result int_size:IS_16

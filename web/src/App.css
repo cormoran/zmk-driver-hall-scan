@@ -270,3 +270,139 @@ select {
   border-radius: 10px;
   padding: 14px;
 }
+
+input[type="checkbox"] {
+  display: inline-block;
+  width: 1.1rem;
+  min-height: 0;
+  height: 1.1rem;
+  margin: 0 0.5rem 0 0;
+  vertical-align: middle;
+}
+
+.calibration {
+  padding: 18px;
+  border: 1px solid #bed8ce;
+  border-radius: 14px;
+  margin: 14px 0;
+}
+.endpoints {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 16px;
+  margin: 18px 0;
+}
+.endpoints > div {
+  background: #eff7f4;
+  padding: 14px;
+  border-radius: 10px;
+}
+.backup {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #d6e2de;
+}
+.backup input {
+  max-width: 100%;
+}
+
+.tuning {
+  margin-bottom: 16px;
+  padding-block: 18px;
+}
+.tuning-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  background: white;
+  color: #123731;
+  border: none;
+  padding: 0;
+  font-size: 1.08rem;
+}
+.tuning-toggle:hover:not(:disabled) {
+  background: white;
+  color: #10735f;
+}
+.scope {
+  margin-left: auto;
+  background: #e3f5ed;
+  color: #175948;
+  font-size: 0.88rem;
+  padding: 3px 12px;
+  border-radius: 100px;
+}
+.tuning-grid {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid #d6e2de;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 22px;
+}
+.tuning fieldset {
+  padding: 0;
+  border: none;
+  margin: 0;
+  min-width: 0;
+}
+.tuning legend {
+  padding: 0;
+  font-weight: 700;
+}
+.tuning [type="number"] {
+  padding: 7px 12px;
+  border: 1px solid #b6cdc6;
+  border-radius: 10px;
+}
+.tuning label {
+  font-size: 0.9rem;
+}
+.curve {
+  height: 170px;
+  width: 100%;
+  display: block;
+  margin: 8px auto;
+  font-size: 5px;
+  fill: #405952;
+}
+
+.licenses {
+  width: min(100% - 36px, 1180px);
+  margin: 0 auto 32px;
+  font-size: 0.8rem;
+  color: #405952;
+}
+.licenses summary {
+  cursor: pointer;
+}
+.licenses pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.calibration-issues {
+  list-style: none;
+  padding: 0;
+  max-height: 13rem;
+  overflow: auto;
+}
+.calibration-issues li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.25rem;
+  color: #803a25;
+  font-size: 0.875rem;
+}
+.calibration-issues button {
+  flex-shrink: 0;
+  padding: 0.5rem 0.75rem;
+}
