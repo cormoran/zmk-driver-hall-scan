@@ -80,19 +80,6 @@ static inline struct endpoints effective_range(const struct calibration *c, int 
     return p;
 }
 
-static inline bool ready_to_save(const struct calibration *c) {
-    if (c->phase != CAPTURE)
-        return false;
-    for (int i = 0; i < c->count; i++) {
-        if (c->target && c->target != i + 1)
-            continue;
-        if (c->keys[i].clipped || !valid_range(c->draft[i], c->span) ||
-            !matches_polarity(c->polarity[i], c->draft[i].down - c->draft[i].up))
-            return false;
-    }
-    return true;
-}
-
 // A missing profile and an unstable zero are separate conditions. Report
 // the first affected switch so diagnostics remain useful while muted.
 static inline int pending_key(const struct calibration *c, bool require_saved) {

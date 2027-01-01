@@ -391,6 +391,7 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
             {"start_calibration": {"first_key": 257}},
             {"stream": {"enabled": True, "interval_ms": 306}},
             {"get_tuning": {"key": 256}},
+            {"get_tuning": {"key": 81}},
             {"set_tuning": {"key": 81}},
             {"set_tuning": {"key": 1, "tuning": {"press": 1, "release": 0}}},
             {"set_tuning": {}},

@@ -175,11 +175,9 @@ ZMK_SUBSCRIPTION(hall_lock, zmk_studio_core_lock_state_changed);
 #endif
 
 #if HALL_CENTRAL
-static void sync_tuning(struct k_work *work) {
-    struct hall_tuning_update tuning = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
-    hall_tuning_export(&tuning.profile);
-    raise_hall_tuning_update(tuning);
-}
+// Both callbacks run on the system workqueue. Relay the same snapshot in two packets.
+static struct hall_tuning_update pending_tuning = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
+static void sync_tuning(struct k_work *work) { raise_hall_tuning_update(pending_tuning); }
 static K_WORK_DELAYABLE_DEFINE(tuning_work, sync_tuning);
 
 static void sync_config(struct k_work *work);
@@ -187,9 +185,7 @@ static K_WORK_DELAYABLE_DEFINE(sync_work, sync_config);
 
 static void sync_config(struct k_work *work) {
     struct hall_config config = {.source = ZMK_RELAY_EVENT_SOURCE_SELF};
-    for (int i = 0; i < HALL_KEYS; i++) {
-        config.pairs[i] = hall_get(HALL_KEYS + 1 + i);
-    }
+    hall_read_bank(HALL_PEER, config.pairs, &pending_tuning.profile);
     int64_t now = k_uptime_get();
     k_spinlock_key_t key = k_spin_lock(&lock);
     config.floor = local.floor;
@@ -248,27 +244,24 @@ static int receive_config(const zmk_event_t *eh) {
         ev->remaining_ms > STREAM_LEASE_MS) {
         return ZMK_EV_EVENT_HANDLED;
     }
-    // Log only the first changed pair, avoiding chatter on repeated snapshots.
-    uint8_t changed = 0;
+    struct hall_pair previous[HALL_KEYS];
+    struct hall_tuning tuning;
+    if (IS_ENABLED(CONFIG_ZMK_LOG_LEVEL_DBG))
+        hall_read_bank(HALL_LOCAL, previous, &tuning);
+    if (!hall_import(ev->pairs))
+        return ZMK_EV_EVENT_HANDLED;
     if (IS_ENABLED(CONFIG_ZMK_LOG_LEVEL_DBG)) {
         for (int i = 0; i < HALL_KEYS; i++) {
-            struct hall_pair old = hall_get(HALL_KEYS + 1 + i);
-            if (old.primary != ev->pairs[i].primary || old.extra != ev->pairs[i].extra ||
-                old.polarity != ev->pairs[i].polarity) {
-                changed = HALL_KEYS + 1 + i;
-                break;
-            }
+            struct hall_pair p = ev->pairs[i];
+            if (previous[i].primary == p.primary && previous[i].extra == p.extra &&
+                previous[i].polarity == p.polarity)
+                continue;
+            uint8_t rapid = tuning.rapid[i];
+            LOG_DBG("Hall key %u thresholds %u/%u polarity %u rapid %u/%u interval %u",
+                    HALL_KEYS + 1 + i, p.primary, p.extra, p.polarity, rapid >> 4, rapid & 15,
+                    ev->interval);
+            break;
         }
-    }
-    hall_import(ev->pairs);
-    if (changed) {
-        struct hall_pair updated = hall_get(changed);
-        struct hall_tuning tuning;
-        hall_tuning_read(&tuning);
-        uint8_t rapid = tuning.rapid[changed - HALL_KEYS - 1];
-        LOG_DBG("Hall key %u thresholds %u/%u polarity %u rapid %u/%u interval %u", changed,
-                updated.primary, updated.extra, updated.polarity, rapid >> 4, rapid & 15,
-                ev->interval);
     }
     set_lease(ev->remaining_ms, ev->floor, ev->interval);
     return ZMK_EV_EVENT_HANDLED;

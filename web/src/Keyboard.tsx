@@ -40,18 +40,25 @@ type Half = {
 type Halves = Record<number, Half>;
 const base = (id: number) => (id > 40 ? 41 : 1);
 
-function mergePage(old: Halves, page: Snapshot): Halves {
+const RECORD_BYTES = 12;
+const MAX_PAGE_RECORDS = 4;
+const READING_TTL_MS = 1800;
+
+function pageRecordCount({ firstKey, count, sensors }: Snapshot) {
+  const records = sensors.length / RECORD_BYTES;
+  return Number.isInteger(records) &&
+    records >= 1 &&
+    records <= MAX_PAGE_RECORDS &&
+    firstKey >= 1 &&
+    count <= 40 &&
+    firstKey + records <= base(firstKey) + count
+    ? records
+    : 0;
+}
+
+function mergePage(old: Halves, page: Snapshot, records: number): Halves {
   const { firstKey, count, phase, sensors, layout, result, saved } = page;
   const first = base(firstKey);
-  if (
-    !sensors.length ||
-    sensors.length % 12 ||
-    sensors.length > 72 ||
-    firstKey < 1 ||
-    count > 40 ||
-    firstKey + sensors.length / 12 > first + count
-  )
-    return old;
   const prior = old[first];
   const keys =
     prior?.phase === phase &&
@@ -65,13 +72,14 @@ function mergePage(old: Halves, page: Snapshot): Halves {
   const time = Date.now();
   const view = new DataView(sensors.buffer, sensors.byteOffset, sensors.length);
   const words = (bytes: Uint8Array) =>
-    bytes.length === sensors.length / 6
+    bytes.length === records * 2
       ? new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
       : undefined;
   const processed = words(page.filtered);
   const noise = words(page.noise);
-  for (let i = 0; i < sensors.length; i += 12) {
-    keys[firstKey + i / 12] = {
+  for (let index = 0; index < records; index++) {
+    const i = index * RECORD_BYTES;
+    keys[firstKey + index] = {
       stored: sensors[i + 7]
         ? {
             released: sensors[i + 10] * 16 + 8,
@@ -80,12 +88,9 @@ function mergePage(old: Halves, page: Snapshot): Halves {
         : null,
       time,
       raw: view.getUint16(i, true),
-      filtered: processed?.getUint16(i / 6, true),
-      noise: noise?.getUint16(i / 6, true),
-      status:
-        page.status.length === sensors.length / 12
-          ? page.status[i / 12]
-          : undefined,
+      filtered: processed?.getUint16(index * 2, true),
+      noise: noise?.getUint16(index * 2, true),
+      status: page.status.length === records ? page.status[index] : undefined,
       up: view.getUint16(i + 2, true),
       down: view.getUint16(i + 4, true),
       position: sensors[i + 6],
@@ -121,8 +126,8 @@ const reasons = [
   "底打ちまでの変化量が不足しています",
 ];
 
-function freshReading(k: Sensor | undefined, now: number) {
-  return !!k && k.level !== 255 && now - k.time < 1800;
+function freshReading(k: Sensor | undefined, now: number): k is Sensor {
+  return !!k && k.level !== 255 && now - k.time < READING_TTL_MS;
 }
 
 function measured(k: Sensor) {
@@ -367,7 +372,8 @@ export function Keyboard({
         if (!live) return;
         try {
           const page = Snapshot.decode(payload);
-          if (!page.sensors.length) return;
+          const records = pageRecordCount(page);
+          if (!records) return;
           if (data && page.layout !== data.index) {
             if (page.firstKey === 1) refresh();
             return;
@@ -385,7 +391,7 @@ export function Keyboard({
             if (page.result)
               setError("校正値を保存できませんでした (" + page.result + ")");
           }
-          setSides((old) => mergePage(old, page));
+          setSides((old) => mergePage(old, page, records));
         } catch {
           setError("ADC データを読み取れませんでした。");
         }
@@ -473,9 +479,12 @@ export function Keyboard({
     .filter((item) => item.attrs && item.attrs.width > 0);
   const chosen = sides[base(selected)];
   const sensor = chosen?.keys[selected];
+  const sensorFresh = freshReading(sensor, clock);
   const active =
     adc &&
-    Object.values(sides).some((s) => s.phase >= 2 && clock - s.time < 1800);
+    Object.values(sides).some(
+      (s) => s.phase >= 2 && clock - s.time < READING_TTL_MS
+    );
   const bounds = keys.map(({ attrs: a }) => a!);
   const left = Math.min(...bounds.map((a) => a.x), 0) - 25,
     top = Math.min(...bounds.map((a) => a.y), 0) - 25;
@@ -536,7 +545,7 @@ export function Keyboard({
             {keys.map(({ id, k, side, attrs }) => {
               const { x, y, width: w, height: h, r, rx, ry } = attrs!;
               const s = sides[side];
-              const fresh = adc && k.level !== 255 && clock - k.time < 1800;
+              const fresh = adc && freshReading(k, clock);
               const value =
                 fresh && s.phase === 3
                   ? k.level
@@ -637,7 +646,7 @@ export function Keyboard({
             秒後に対象キーを一つずつ底まで押してください。緑になったら保存し、全キーを離して「ADC
             表示を終了」を押してください。校正は 3 分で自動キャンセルされます。
           </p>
-          {sensor && sensor.level !== 255 && clock - sensor.time < 1800 && (
+          {sensorFresh && (
             <p className="readout">
               キー {selected} 生 ADC <b>{sensor.raw}</b>{" "}
               {sensor.filtered !== undefined && (
@@ -657,25 +666,22 @@ export function Keyboard({
               {sensor.fault && "校正・配線を確認"}
             </p>
           )}
-          {sensor &&
-            chosen.phase === 0 &&
-            sensor.level !== 255 &&
-            clock - sensor.time < 1800 && (
-              <KeyCalibration
-                key={[selected, chosen.layout, chosen.token].join("-")}
-                id={selected}
-                raw={sensor.raw}
-                up={sensor.up}
-                down={sensor.down}
-                stored={sensor.stored}
-                minSpan={chosen.minSpan}
-                disabled={busy || active}
-                start={() =>
-                  command(base(selected), "startCalibration", selected)
-                }
-                write={write}
-              />
-            )}
+          {sensorFresh && chosen.phase === 0 && (
+            <KeyCalibration
+              key={[selected, chosen.layout, chosen.token].join("-")}
+              id={selected}
+              raw={sensor.raw}
+              up={sensor.up}
+              down={sensor.down}
+              stored={sensor.stored}
+              minSpan={chosen.minSpan}
+              disabled={busy || active}
+              start={() =>
+                command(base(selected), "startCalibration", selected)
+              }
+              write={write}
+            />
+          )}
           {message && <p role="status">{message}</p>}
           {!Object.keys(sides).length && <p>ADC データを待っています</p>}
           {Object.entries(sides).map(([start, s]) => {
@@ -705,7 +711,7 @@ export function Keyboard({
             const change = history[first];
             const sideName = first === 1 ? "親機" : "子機";
             const stale =
-              clock - s.time >= 1800 ||
+              clock - s.time >= READING_TTL_MS ||
               Object.values(s.keys).every((k) => k.level === 255);
             return (
               <div key={first}>
@@ -834,9 +840,7 @@ export function Keyboard({
                       busy ||
                       active ||
                       Object.keys(s.keys).length !== s.count ||
-                      Object.values(s.keys).some(
-                        (k) => clock - k.time >= 1800 || k.level === 255
-                      )
+                      Object.values(s.keys).some((k) => !freshReading(k, clock))
                     }
                   />
                 )}

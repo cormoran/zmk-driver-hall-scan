@@ -52,8 +52,6 @@ struct lock_event { int state; };
 #define as_zmk_studio_core_lock_state_changed(e) ((const struct lock_event *)(e))
 #define as_hall_tuning_update(e) ((const struct hall_tuning_update *)(e))
 static struct hall_tuning tuning_bank;
-void hall_tuning_read(struct hall_tuning *out) { *out = tuning_bank; }
-void hall_tuning_export(struct hall_tuning *out) { *out = tuning_bank; }
 void hall_tuning_import(const struct hall_tuning *in) { tuning_bank = *in; }
 static int tuning_updates;
 #define raise_hall_tuning_update(packet) do { \
@@ -69,9 +67,16 @@ static int sent;
 static uint8_t mask;
 static uint8_t first, values[HALL_KEYS];
 static struct hall_pair bank[HALL_KEYS];
-struct hall_pair hall_get(uint8_t key) { return bank[key - 41]; }
-void hall_import(const struct hall_pair *pairs) {
+static int reads;
+void hall_read_bank(enum hall_bank bank_id, struct hall_pair *pairs, struct hall_tuning *out) {
+    assert(bank_id == (CONFIG_ZMK_SPLIT_ROLE_CENTRAL ? HALL_PEER : HALL_LOCAL));
+    reads++;
+    *out = tuning_bank;
+    for (int i = 0; i < HALL_KEYS; ++i) pairs[i] = bank[i];
+}
+bool hall_import(const struct hall_pair *pairs) {
     for (int i = 0; i < HALL_KEYS; ++i) bank[i] = pairs[i];
+    return true;
 }
 void hall_notify(uint8_t start, const uint8_t *levels, const uint8_t *contacts, uint8_t count) {
     mask=contacts[0];
@@ -101,7 +106,9 @@ int main(void) {
     now = 50;
     sync_config(NULL);
     assert(!tuning_updates && tuning_work == 350);
+    tuning_bank.stroke_um = 0;
     sync_tuning(NULL);
+    assert(reads == 1);
     assert(tuning_updates == 1);
 #else
     struct hall_tuning_update update = {.profile = HALL_TUNING_DEFAULT};
@@ -114,7 +121,7 @@ int main(void) {
     struct hall_config config = {.floor = 30, .interval=50, .remaining_ms = 10000};
     config.pairs[0] = (struct hall_pair){31,82,HALL_DECREASING};
     receive_config(&config);
-    assert(hall_get(41).extra == 82 && hall_get(41).polarity == HALL_DECREASING);
+    assert(bank[0].extra == 82 && bank[0].polarity == HALL_DECREASING);
 #endif
     assert(!sent);
     report(NULL);

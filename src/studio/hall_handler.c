@@ -23,8 +23,6 @@ ZMK_RPC_CUSTOM_SUBSYSTEM(cormoran__hall, &meta, handle);
 ZMK_RPC_CUSTOM_SUBSYSTEM_RESPONSE_BUFFER(cormoran__hall, cormoran_hall_Response);
 
 static int get_tuning(uint8_t key, cormoran_hall_Tuning *out, bool *overridden) {
-    if (key > 2 * HALL_KEYS)
-        return -EINVAL;
     struct hall_tuning t;
     int rc = hall_tuning_get(key, &t, overridden);
     if (rc)
@@ -45,8 +43,6 @@ static int get_tuning(uint8_t key, cormoran_hall_Tuning *out, bool *overridden) 
 }
 
 static int set_tuning(const cormoran_hall_SetTuningRequest *set) {
-    if (set->key > 2 * HALL_KEYS)
-        return -EINVAL;
     if (!set->has_tuning)
         return hall_tuning_set(set->key, NULL);
     const cormoran_hall_Tuning *t = &set->tuning;

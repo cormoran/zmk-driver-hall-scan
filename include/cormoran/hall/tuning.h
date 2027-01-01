@@ -14,10 +14,10 @@ struct hall_tuning {
 #endif
 #define HALL_TUNING_DEFAULT                                                                        \
     {.filter = HALL_DEFAULT_FILTER, .hysteresis = 2, .curve25 = 25, .curve50 = 50, .curve75 = 75}
-void hall_tuning_read(struct hall_tuning *out);
+enum hall_bank { HALL_LOCAL, HALL_PEER };
+void hall_read_bank(enum hall_bank bank, struct hall_pair *pairs, struct hall_tuning *out);
 
 // Studio requests use rapid[0] for the requested key. A NULL per-key setting inherits.
 int hall_tuning_get(uint8_t key, struct hall_tuning *out, bool *overridden);
 int hall_tuning_set(uint8_t key, const struct hall_tuning *profile);
-void hall_tuning_export(struct hall_tuning *out);
 void hall_tuning_import(const struct hall_tuning *profile);

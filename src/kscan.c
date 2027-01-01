@@ -156,13 +156,16 @@ static int commit_range(int offset, const uint8_t *bytes, int size) {
 
 static int save_profile(bool partial) {
     struct hall_profile record = profiles[layout];
-    uint64_t mask = stage_capture(&cal, partial, &record);
-    if (!mask)
-        return !partial && ready_to_save(&cal) ? -ERANGE : -EAGAIN;
-    int rc = commit_profile(&record, mask, cal.target ? cal.target - 1 : 0);
+    uint64_t mask;
+    int rc = stage_capture(&cal, partial, &record, &mask);
+    if (rc)
+        return rc;
+    rc = commit_profile(&record, mask, cal.target ? cal.target - 1 : 0);
     if (!rc) {
-        for (int i = 0; i < cal.count; i++)
-            cal.status[i] = calibration_status(&cal, i);
+        if (partial)
+            for (int i = 0; i < cal.count; i++)
+                if (cal.status[i] == CAL_STABLE && !(mask & (UINT64_C(1) << i)))
+                    cal.status[i] = CAL_NO_SPAN;
         begin_window(&cal, IDLE, k_uptime_get_32());
     }
     return rc;
@@ -316,13 +319,12 @@ static void run(void *arg, void *unused1, void *unused2) {
                 begin_window(&cal, IDLE, now);
                 result = -ETIMEDOUT;
             }
-            hall_thresholds(limits);
+            uint8_t prior_filter = tuning.filter;
+            hall_read_bank(HALL_LOCAL, limits, &tuning);
             for (int i = 0; i < cal.count; i++)
                 cal.polarity[i] = limits[i].polarity;
             if (!calibrate(&cal, samples, stages, now))
                 result = cal.failed_rail ? -ERANGE : -EAGAIN;
-            uint8_t prior_filter = tuning.filter;
-            hall_tuning_read(&tuning);
             if (prior_filter != tuning.filter)
                 memset(filters, 0, sizeof(filters));
             bool released = true;
@@ -399,7 +401,7 @@ static int disable(const struct device *dev) {
     const struct hall_backend_api *api = cfg->sensor->api;
     cal.count = 0;
     struct hall_pair limits[HALL_KEYS];
-    hall_thresholds(limits);
+    hall_read_bank(HALL_LOCAL, limits, &tuning);
     for (int i = 0; i < api->count; i++) {
         triggers[i] = (struct hall_trigger){0};
         hall_step(&stages[i], i, HALL_FAULT, limits[i], emit);

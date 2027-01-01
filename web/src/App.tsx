@@ -441,10 +441,7 @@ function Editor({ keyId, call }: { keyId: number; call: Call }) {
               )}
             </>
           )}
-          <p className="note">
-            0% は離した状態、100%
-            は底まで押した状態です。両方の閾値を超えると両方が有効です。
-          </p>
+          <p className="note">0% は離した状態、100% は底まで押した状態です。</p>
           <div className="actions">
             <button
               disabled={

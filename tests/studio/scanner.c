@@ -220,6 +220,13 @@ static void record(const struct device *dev, uint32_t row, uint32_t col, bool pr
     }
 }
 
+static struct hall_pair effective_pair(uint8_t key) {
+    struct hall_pair pairs[HALL_KEYS];
+    struct hall_tuning tuning;
+    hall_read_bank(key <= HALL_KEYS ? HALL_LOCAL : HALL_PEER, pairs, &tuning);
+    return pairs[(key - 1) % HALL_KEYS];
+}
+
 static int exercise(void) {
     const struct device *dev = DEVICE_DT_GET(DT_NODELABEL(test_hall));
     const struct device *alt = DEVICE_DT_GET(DT_NODELABEL(alternate));
@@ -234,7 +241,8 @@ static int exercise(void) {
     if (hall_tuning_set(0, &profile) || hall_test_used() != 10 ||
         hall_tuning_set(1, &(struct hall_tuning){0}) || hall_test_used() != 12)
         errors++;
-    hall_tuning_read(&bank);
+    struct hall_pair pairs[HALL_KEYS];
+    hall_read_bank(HALL_LOCAL, pairs, &bank);
     if (bank.rapid[0] || bank.rapid[1] != 0x34 || hall_tuning_set(1, NULL) ||
         hall_tuning_set(0, &(struct hall_tuning)HALL_TUNING_DEFAULT))
         errors++;
@@ -245,11 +253,17 @@ static int exercise(void) {
         .param2 = HALL_X_POS};
     if (hall_set(80, choice) || hall_test_used() != 13)
         errors++;
+    choice.primary = 31;
+    choice.polarity = HALL_DECREASING;
     choice.exclusive_ms = 40;
     if (hall_set(80, choice) || hall_test_used() != 14 || hall_read(80).exclusive_ms != 40)
         errors++;
-    hall_tuning_export(&bank);
-    if (bank.exclusive_ms[39] != 40 || hall_set(80, (struct hall_setting){0}) || hall_test_used())
+    hall_read_bank(HALL_PEER, pairs, &bank);
+    if (pairs[39].primary != 31 || pairs[39].extra != 70 || pairs[39].polarity != HALL_DECREASING ||
+        bank.exclusive_ms[39] != 40 || hall_set(80, (struct hall_setting){0}) || hall_test_used())
+        errors++;
+    hall_read_bank(HALL_PEER, pairs, &bank);
+    if (bank.exclusive_ms[39] || pairs[39].primary != 25 || pairs[39].extra)
         errors++;
     printk("Hall event exclusive storage %s\n", errors ? "failed" : "passed");
     if (!device_is_ready(dev) || hall_level(1000, 1000, 1063, 64) != HALL_FAULT ||
@@ -258,13 +272,14 @@ static int exercise(void) {
         hall_test_used() != 0 || hall_set(1, (struct hall_setting){.primary = 3}) ||
         hall_test_used() != 2 || hall_read(1).primary != 3 ||
         hall_set(1, (struct hall_setting){0}) || hall_read(1).primary || hall_test_used() != 0 ||
-        hall_get(1).primary != 25 ||
+        effective_pair(1).primary != 25 ||
         hall_set(0, (struct hall_setting){.primary = 25, .polarity = HALL_DECREASING}) ||
         hall_set(1, (struct hall_setting){.polarity = HALL_AUTOMATIC}) ||
-        hall_get(1).polarity != HALL_AUTOMATIC || hall_get(41).polarity != HALL_DECREASING ||
-        hall_test_used() != 4 || hall_set(80, (struct hall_setting){.polarity = HALL_INCREASING}) ||
+        effective_pair(1).polarity != HALL_AUTOMATIC ||
+        effective_pair(41).polarity != HALL_DECREASING || hall_test_used() != 4 ||
+        hall_set(80, (struct hall_setting){.polarity = HALL_INCREASING}) ||
         hall_read(80).polarity != HALL_INCREASING || hall_set(80, (struct hall_setting){0}) ||
-        hall_get(80).polarity != HALL_DECREASING || hall_test_used() != 4 ||
+        effective_pair(80).polarity != HALL_DECREASING || hall_test_used() != 4 ||
         hall_set(1, (struct hall_setting){.polarity = 4}) != -EINVAL ||
         hall_set(2, (struct hall_setting){.primary = 40}) ||
         hall_set(0, (struct hall_setting){.primary = 2}) != -EINVAL ||

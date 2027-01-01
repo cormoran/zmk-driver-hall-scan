@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <errno.h>
 #include <cormoran/hall/calibration.h>
 
 // Each setting represents the midpoint of a 16-code bin. ADC rails remain
@@ -40,39 +41,51 @@ static inline bool update_profile(struct hall_profile *record, uint8_t count, in
 
 // A peak can meet min-span in raw counts yet fall short after binning.
 // Use the same eligibility rule in diagnostics and when staging flash writes.
-static inline uint8_t calibration_status(const struct calibration *c, int i) {
-    if (c->phase != CAPTURE || (c->target && c->target != i + 1) || c->status[i] != CAL_STABLE)
-        return c->status[i];
+static inline int capture_error(const struct calibration *c, int i) {
     struct endpoints p = c->draft[i];
-    if (!valid_range(p, c->span) || !matches_polarity(c->polarity[i], p.down - p.up) ||
-        !valid_range(decode_codes(encode_codes(p)), c->span))
-        return CAL_NO_SPAN;
-    return CAL_STABLE;
+    if (c->status[i] != CAL_STABLE || c->keys[i].clipped || !valid_range(p, c->span) ||
+        !matches_polarity(c->polarity[i], p.down - p.up))
+        return -EAGAIN;
+    return valid_range(decode_codes(encode_codes(p)), c->span) ? 0 : -ERANGE;
 }
 
-// Stage a single atomic write, retaining both stored and running values of
-// unselected keys. A zero mask means no save is permitted.
-static inline uint64_t stage_capture(const struct calibration *c, bool partial,
-                                     struct hall_profile *record) {
+static inline uint8_t calibration_status(const struct calibration *c, int i) {
+    if (c->phase == CAPTURE && (!c->target || c->target == i + 1) && c->status[i] == CAL_STABLE &&
+        capture_error(c, i))
+        return CAL_NO_SPAN;
+    return c->status[i];
+}
+
+// Stage a single atomic write. Leave the profile untouched on failure.
+static inline int stage_capture(const struct calibration *c, bool partial,
+                                struct hall_profile *record, uint64_t *mask) {
+    *mask = 0;
     if (c->phase != CAPTURE || (partial && c->target))
-        return 0;
-    uint64_t mask = 0;
+        return -EAGAIN;
+    uint64_t valid = 0;
+    int error = 0;
     for (int i = 0; i < c->count; i++) {
         if (c->target && c->target != i + 1)
             continue;
-        if (calibration_status(c, i) == CAL_STABLE)
-            mask |= UINT64_C(1) << i;
-        else if (!partial)
-            return 0;
+        int rc = capture_error(c, i);
+        if (!rc)
+            valid |= UINT64_C(1) << i;
+        else if (!partial) {
+            // Incomplete raw capture takes precedence over any binning loss.
+            if (rc == -EAGAIN)
+                return rc;
+            error = rc;
+        }
     }
-    if (!mask)
-        return 0;
+    if (error || !valid)
+        return error ? error : -EAGAIN;
     if (record->count != c->count)
         *record = (struct hall_profile){.version = 2, .count = c->count};
     for (int i = 0; i < c->count; i++)
-        if (mask & (UINT64_C(1) << i))
+        if (valid & (UINT64_C(1) << i))
             record->keys[i] = encode_codes(c->draft[i]);
-    return mask;
+    *mask = valid;
+    return 0;
 }
 
 static inline size_t profile_size(uint8_t count) { return 2 + count * sizeof(struct hall_codes); }

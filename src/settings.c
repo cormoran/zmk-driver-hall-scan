@@ -282,7 +282,10 @@ int hall_tuning_set(uint8_t key, const struct hall_tuning *profile) {
     return rc;
 }
 
-static void tuning_bank(struct hall_tuning *out, int bank) {
+void hall_read_bank(enum hall_bank bank, struct hall_pair *pairs, struct hall_tuning *out) {
+    struct hall_setting d = defaults();
+    for (int i = 0; i < HALL_KEYS; i++)
+        pairs[i] = (struct hall_pair){d.primary, 0, d.polarity};
     if (load_tuning(out))
         *out = (struct hall_tuning)HALL_TUNING_DEFAULT;
     memset(out->rapid, out->rapid[0], HALL_KEYS);
@@ -299,15 +302,16 @@ static void tuning_bank(struct hall_tuning *out, int bank) {
             continue;
         for (size_t i = 0; i < page.len;) {
             const uint8_t *p = page.bytes + i;
+            int key = key_index(index, *p) - bank * HALL_KEYS;
+            uint8_t mode = polarity(*p);
+            pairs[key] = (struct hall_pair){primary(p) ? primary(p) : d.primary,
+                                            has_extra(p) ? p[2] : 0, mode ? mode : d.polarity};
             if (width(p) == 14)
-                out->exclusive_ms[key_index(index, *p) - bank * HALL_KEYS] = p[13];
+                out->exclusive_ms[key] = p[13];
             i += width(p);
         }
     }
 }
-
-void hall_tuning_read(struct hall_tuning *out) { tuning_bank(out, 0); }
-void hall_tuning_export(struct hall_tuning *out) { tuning_bank(out, 1); }
 
 static int update(uint32_t key, struct hall_setting s) {
     if (s.exclusive_ms > 250 || (s.exclusive_ms && !s.extra) || s.polarity > HALL_AUTOMATIC ||
@@ -403,31 +407,6 @@ void hall_invoke(uint8_t key, uint8_t source, bool pressed) {
         zmk_behavior_invoke_binding(&b, event, pressed);
 }
 
-struct hall_pair hall_get(uint8_t key) {
-    struct hall_setting s = hall_read(key);
-    struct hall_setting d = defaults();
-    return (struct hall_pair){s.primary ? s.primary : d.primary, s.extra,
-                              s.polarity ? s.polarity : d.polarity};
-}
-
-void hall_thresholds(struct hall_pair *out) {
-    struct hall_setting d = defaults();
-    for (int i = 0; i < HALL_KEYS; i++)
-        out[i] = (struct hall_pair){d.primary, 0, d.polarity};
-    for (int j = 0; j < HALL_KEYS / PAGE_KEYS; j++) {
-        struct page page;
-        if (load_page(j, &page))
-            continue;
-        for (size_t i = 0; i < page.len;) {
-            uint8_t *p = page.bytes + i;
-            uint8_t mode = polarity(p[0]);
-            out[key_index(j, p[0])] =
-                (struct hall_pair){primary(p) ? primary(p) : d.primary, has_extra(p) ? p[2] : 0,
-                                   mode ? mode : d.polarity};
-            i += width(p);
-        }
-    }
-}
 #elif IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT) && !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 // Volatile scan thresholds only. Bindings never leave the central.
 static struct hall_pair remote[HALL_KEYS];
@@ -443,45 +422,31 @@ void hall_tuning_import(const struct hall_tuning *profile) {
     remote_tuning = *profile;
     k_spin_unlock(&lock, k);
 }
-void hall_tuning_read(struct hall_tuning *out) {
-    k_spinlock_key_t k = k_spin_lock(&lock);
-    *out = remote_tuning;
-    k_spin_unlock(&lock, k);
-}
-
-void hall_import(const struct hall_pair *pairs) {
+bool hall_import(const struct hall_pair *pairs) {
     for (int i = 0; i < HALL_KEYS; i++) {
         struct hall_pair p = pairs[i];
         if (p.primary < 3 || p.primary > 100 ||
             (p.extra && (p.extra < 3 || p.extra > 100 || p.extra == p.primary)))
-            return;
+            return false;
     }
     k_spinlock_key_t k = k_spin_lock(&lock);
     memcpy(remote, pairs, sizeof(remote));
     k_spin_unlock(&lock, k);
+    return true;
 }
-void hall_thresholds(struct hall_pair *out) {
+void hall_read_bank(enum hall_bank bank, struct hall_pair *pairs, struct hall_tuning *out) {
     k_spinlock_key_t k = k_spin_lock(&lock);
-    memcpy(out, remote, sizeof(remote));
+    memcpy(pairs, remote, sizeof(remote));
+    *out = remote_tuning;
     k_spin_unlock(&lock, k);
-    if (!out[0].primary)
+    if (!pairs[0].primary)
         for (int i = 0; i < HALL_KEYS; i++)
-            out[i].primary = DEFAULT_PRIMARY;
-}
-struct hall_pair hall_get(uint8_t key) {
-    k_spinlock_key_t k = k_spin_lock(&lock);
-    struct hall_pair p = remote[key - HALL_KEYS - 1];
-    k_spin_unlock(&lock, k);
-    if (!p.primary)
-        p.primary = DEFAULT_PRIMARY;
-    return p;
+            pairs[i].primary = DEFAULT_PRIMARY;
 }
 #else
-void hall_tuning_read(struct hall_tuning *out) { *out = (struct hall_tuning)HALL_TUNING_DEFAULT; }
-void hall_tuning_export(struct hall_tuning *out) { hall_tuning_read(out); }
-struct hall_pair hall_get(uint8_t key) { return (struct hall_pair){DEFAULT_PRIMARY, 0, 0}; }
-void hall_thresholds(struct hall_pair *out) {
+void hall_read_bank(enum hall_bank bank, struct hall_pair *pairs, struct hall_tuning *out) {
+    *out = (struct hall_tuning)HALL_TUNING_DEFAULT;
     for (int i = 0; i < HALL_KEYS; i++)
-        out[i] = hall_get(0);
+        pairs[i] = (struct hall_pair){DEFAULT_PRIMARY, 0, 0};
 }
 #endif

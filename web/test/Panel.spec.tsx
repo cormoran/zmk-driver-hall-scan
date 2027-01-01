@@ -460,6 +460,7 @@ it("adds an earlier behavior without pinning the inherited primary", async () =>
   fireEvent.change(screen.getByLabelText("追加閾値"), {
     target: { value: "15" },
   });
+  expect(screen.getByText(/浅押しで追加動作、深押しで標準動作/)).toBeVisible();
   fireEvent.click(
     screen.getByLabelText("浅押しと深押しのどちらか一方だけ発動")
   );
@@ -467,6 +468,7 @@ it("adds an earlier behavior without pinning the inherited primary", async () =>
     target: { value: "80" },
   });
   expect(screen.getByText(/標準動作のみ発動/)).toBeVisible();
+  expect(screen.queryByText(/両方が有効|標準動作が加わります/)).toBeNull();
   fireEvent.click(screen.getByText("個別に適用"));
   await screen.findByText("設定を反映しました");
   expect(requests.at(-1)).toMatchObject({
@@ -588,18 +590,19 @@ it("keeps stored and compensated readings separate and waits for the correct hal
   const { requests, callback } = setup(false, undefined, true);
   await screen.findByText("Test layout");
   fireEvent.click(screen.getByText("生 ADC・校正"));
-  const send = (firstKey: number, token = 0) =>
+  const send = (firstKey: number, token = 0, bytes = 12) =>
     act(() =>
       callback("custom")({
         payload: Snapshot.encode(
           Snapshot.create({
             firstKey,
             token,
-            count: 1,
+            count: 5,
             minSpan: 64,
-            sensors: Uint8Array.from([
-              220, 5, 232, 3, 184, 11, 0, 1, 25, 0, 60, 180,
-            ]),
+            sensors: Uint8Array.from(
+              { length: bytes },
+              (_, i) => [220, 5, 232, 3, 184, 11, 0, 1, 25, 0, 60, 180][i % 12]
+            ),
           })
         ).finish(),
       })
@@ -624,8 +627,11 @@ it("keeps stored and compensated readings separate and waits for the correct hal
   expect(req.value.key).toBe(41);
   expect([...req.value.endpoints]).toEqual([60, 93]);
   send(1, req.value.token);
+  send(41, req.value.token, 1);
+  send(41, req.value.token, 60);
+  send(43, req.value.token, 48);
   expect(screen.getByText("保存結果を待っています")).toBeVisible();
-  send(41, req.value.token);
+  send(41, req.value.token, 48);
   expect(await screen.findByText("校正値を保存しました")).toBeVisible();
 });
 

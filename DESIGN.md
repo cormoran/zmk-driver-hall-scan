@@ -151,3 +151,13 @@ Use explicit nanopb integer sizes for bounded fields of the single Hall
 protocol. Keep the wire tags, units and Web types unchanged. Reject overflow
 at decode before applying domain checks. Keep both behavior arguments,
 the write token and the unmodified handler error code at 32 bits.
+
+## Review follow-up
+
+Decode each settings page once per frame for thresholds and exclusive
+timing. Use the same bank expansion for the peripheral and preserve the
+350 ms spacing of the two BLE packets. Keep tuning key limits in the
+settings API. Determine calibration eligibility and errors in one pass.
+Validate diagnostic pages before any Web state transition. Share freshness
+rules while keeping fault and missing samples distinct. Explain contact
+selection only in the extra binding editor.

@@ -4,6 +4,12 @@
 #include <cormoran/hall/diagnostics.h>
 #include <cormoran/hall/signal.h>
 
+static int stage_full(const struct calibration *c) {
+    struct hall_profile record = {0};
+    uint64_t mask;
+    return stage_capture(c, false, &record, &mask);
+}
+
 static void test_signal(void) {
     struct hall_filter f = {0};
     assert(hall_filter_sample(&f, 2000, 0) == 2000);
@@ -66,7 +72,7 @@ static void test_release_noise(void) {
         for (int i = 0; i < 40; i++)
             assert(abs((phase == STARTUP ? c.live[i].up : c.draft[i].up) - 2000) <= 2);
     }
-    assert(c.phase == CAPTURE && !ready_to_save(&c));
+    assert(c.phase == CAPTURE && stage_full(&c) == -EAGAIN);
     for (int i = 0; i < 40; i++)
         samples[i] = 2000;
     calibrate(&c, samples, stages, 505);
@@ -91,9 +97,30 @@ static void test_release_noise(void) {
     }
 }
 
+static void test_capture_errors(void) {
+    struct calibration c = {.phase = CAPTURE,
+                            .count = 2,
+                            .span = 65,
+                            .status = {CAL_STABLE, CAL_STABLE},
+                            .draft = {{2000, 2065}, {2000, 2200}}};
+    // The first key loses one count when binned. A raw failure wins in either order.
+    assert(stage_full(&c) == -ERANGE);
+    c.draft[1].down = 2001;
+    assert(stage_full(&c) == -EAGAIN);
+    c.draft[0].down = 2001;
+    c.draft[1].down = 2065;
+    assert(stage_full(&c) == -EAGAIN);
+    c.draft[0].down = 2065;
+    assert(stage_full(&c) == -ERANGE);
+    struct hall_profile record = {0};
+    uint64_t mask;
+    assert(stage_capture(&c, true, &record, &mask) == -EAGAIN && !mask && !record.count);
+}
+
 static void test_partial(void) {
     assert(sizeof(struct hall_page) <= 128);
     struct calibration c = {.count = 40, .span = 65};
+    uint64_t mask;
     struct hall_profile profile = {.version = 2, .count = 40};
     for (int i = 0; i < 40; i++)
         profile.keys[i] = (struct hall_codes){160, 100};
@@ -111,7 +138,7 @@ static void test_partial(void) {
         assert(calibrate(&c, samples, stages, t));
     }
     assert(c.phase == CAPTURE && calibration_status(&c, 0) == CAL_NO_SPAN);
-    assert(!stage_capture(&c, true, &profile));
+    assert(stage_capture(&c, true, &profile, &mask) == -EAGAIN);
     samples[0] = 2400;
     samples[1] = samples[2] = 2600;
     samples[3] = 4095;
@@ -126,28 +153,29 @@ static void test_partial(void) {
     assert(calibration_status(&c, 4) == CAL_NO_SPAN);
     assert(c.status[5] == CAL_RANGE && c.status[6] == CAL_RANGE);
     assert(!c.draft[5].up && !c.draft[6].up);
-    assert(!stage_capture(&c, false, &profile) && profile.keys[0].up == 160);
-    assert(stage_capture(&c, true, &profile) == (UINT64_C(1) << 39 | 1));
+    assert(stage_capture(&c, false, &profile, &mask) == -EAGAIN && profile.keys[0].up == 160);
+    assert(stage_capture(&c, true, &profile, &mask) == 0 && mask == (UINT64_C(1) << 39 | 1));
     assert(profile.keys[0].down == 150 && profile.keys[39].down == 93);
     for (int i = 1; i < 39; i++)
         assert(profile.keys[i].up == 160 && profile.keys[i].down == 100);
     assert(pending_key(&c, true)); // Staging alone cannot open the input gate.
     c.target = 1;
-    assert(!stage_capture(&c, true, &profile) && stage_capture(&c, false, &profile) == 1);
+    assert(stage_capture(&c, true, &profile, &mask) == -EAGAIN &&
+           stage_capture(&c, false, &profile, &mask) == 0 && mask == 1);
 
     begin_window(&c, RELEASE, 600);
     assert(!c.draft[0].down && !c.noise[0] && !c.status[0]);
     assert(calibrate(&c, samples, stages, 600));
     assert(!calibrate(&c, samples, stages, 1100));
     assert(c.phase == IDLE && c.failed == 1 && c.status[0] == CAL_NO_SAMPLES);
-    assert(!stage_capture(&c, true, &profile));
+    assert(stage_capture(&c, true, &profile, &mask) == -EAGAIN);
     begin_window(&c, RELEASE, 1200);
     memset(samples, 0, sizeof(samples));
     for (int t = 1200; t < 1700; t += 10)
         assert(calibrate(&c, samples, stages, t));
     assert(!calibrate(&c, samples, stages, 1700));
     assert(c.phase == IDLE && c.failed == 1 && c.failed_rail);
-    assert(!stage_capture(&c, true, &profile));
+    assert(stage_capture(&c, true, &profile, &mask) == -EAGAIN);
 
     // A canceled batch must not leak drafts or partial samples into retries.
     begin_window(&c, RELEASE, 2000);
@@ -156,7 +184,7 @@ static void test_partial(void) {
         assert(calibrate(&c, samples, stages, t));
     assert(c.phase == CAPTURE && c.draft[5].up == 1800);
     begin_window(&c, IDLE, 2510);
-    assert(!c.draft[5].up && !stage_capture(&c, true, &profile) && !c.zeroed[5]);
+    assert(!c.draft[5].up && stage_capture(&c, true, &profile, &mask) == -EAGAIN && !c.zeroed[5]);
     for (int t = 2510; t <= 3010; t += 10)
         assert(calibrate(&c, samples, stages, t));
     assert(c.zeroed[5] && pending_key(&c, true) == 1);
@@ -164,6 +192,7 @@ static void test_partial(void) {
 }
 
 int main(void) {
+    test_capture_errors();
     test_partial();
     test_signal();
     test_release_noise();
@@ -205,31 +234,31 @@ int main(void) {
     x[1] = 2980;
     for (int i = 3000; i <= 3500; i += 10)
         assert(calibrate(&c, x, stages, i));
-    assert(c.phase == CAPTURE && !ready_to_save(&c));
+    assert(c.phase == CAPTURE && stage_full(&c) == -EAGAIN);
     x[0] = 3100;
     calibrate(&c, x, stages, 3510);
     assert(!c.draft[0].down);
     x[0] = 3080;
     x[1] = 1200;
     calibrate(&c, x, stages, 3520);
-    assert(!ready_to_save(&c));
+    assert(stage_full(&c) == -EAGAIN);
     calibrate(&c, x, stages, 3530);
-    assert(ready_to_save(&c) && c.draft[0].down == 3080 && c.draft[1].down == 1200);
+    assert(stage_full(&c) == 0 && c.draft[0].down == 3080 && c.draft[1].down == 1200);
     c.polarity[0] = HALL_DECREASING;
     c.polarity[1] = HALL_INCREASING;
-    assert(!ready_to_save(&c));
+    assert(stage_full(&c) == -EAGAIN);
     calibrate(&c, x, stages, 3531);
     assert(!c.draft[0].down && !c.draft[1].down);
     x[0] = 500;
     x[1] = 3500;
     calibrate(&c, x, stages, 3532);
     calibrate(&c, x, stages, 3533);
-    assert(ready_to_save(&c));
+    assert(stage_full(&c) == 0);
     assert(effective_range(&c, 0).down == 1 && effective_range(&c, 1).down == 2600);
     assert(c.live[0].down == 3000 && c.live[1].down == 1000);
     x[1] = 4095;
     calibrate(&c, x, stages, 3540);
-    assert(!ready_to_save(&c));
+    assert(stage_full(&c) == -EAGAIN);
     begin_window(&c, IDLE, 3550);
     assert(c.live[0].down == 3000 && c.live[1].down == 1000);
     begin_window(&c, RELEASE, 4000);
@@ -247,7 +276,7 @@ int main(void) {
     x[1] = 2700;
     calibrate(&c, x, stages, 5510);
     calibrate(&c, x, stages, 5520);
-    assert(ready_to_save(&c) && !c.draft[0].down && c.draft[1].down == 2700);
+    assert(stage_full(&c) == 0 && !c.draft[0].down && c.draft[1].down == 2700);
     assert(update_profile(&record, 2, 0, (uint8_t[]){20, 150, 0, 0}, 4, 64));
     assert(!update_profile(&record, 2, 0, (uint8_t[]){50, 180, 10, 11}, 4, 64));
     assert(record.keys[0].up == 20 && !has_codes(record.keys[1]));
