@@ -13,6 +13,15 @@
 #include <cormoran/hall/tuning.h>
 #include <cormoran/hall/he.h>
 #include <cormoran/hall/diagnostics.h>
+#include <cormoran/hall/hall.pb.h>
+
+// In-memory budgets for the generated messages, not their serialized sizes.
+BUILD_ASSERT(sizeof(cormoran_hall_Request) <= 96);
+BUILD_ASSERT(sizeof(cormoran_hall_Response) <= 28);
+BUILD_ASSERT(sizeof(cormoran_hall_Snapshot) <= 148);
+BUILD_ASSERT(sizeof(cormoran_hall_Tuning) <= 12);
+BUILD_ASSERT(sizeof(((cormoran_hall_Extra *)0)->param1) == sizeof(uint32_t));
+BUILD_ASSERT(sizeof(((cormoran_hall_Extra *)0)->param2) == sizeof(uint32_t));
 
 static bool check_edits(void) {
     struct hall_page page = {0};

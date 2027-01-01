@@ -268,7 +268,18 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
             result = self.call(set=dict(key=1, extra=extra, polarity=2)).thresholds
             self.assertFalse(result.primary_overridden)
             self.assertEqual(result.polarity, 2)
+            self.assertEqual(result.extra.behavior_id, local_id)
             self.assertEqual(result.extra.param1, 0x70004)
+            # Values that would wrap to an otherwise valid binding must fail.
+            for field, value in (
+                ("behavior_id", local_id + 65536),
+                ("threshold", 256 + 12),
+                ("exclusive_ms", 256 + 10),
+            ):
+                with self.subTest(field=field):
+                    invalid = dict(key=1, extra={**extra, field: value})
+                    self.assertEqual(self.call(error=True, set=invalid).code, -22)
+            self.assertEqual(self.call(get=dict(key=1)).thresholds, result)
             self.assertEqual(result.extra.exclusive_ms, 250)
             self.assertEqual(
                 self.call(
@@ -374,6 +385,11 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
             {"cancel_calibration": {"first_key": 81}},
             {},
             {"get": {"key": 256}},
+            {"clear": {"key": 257}},
+            {"set": {"key": 1, "primary": 281}},
+            {"set": {"key": 1, "primary": 25, "polarity": 257}},
+            {"start_calibration": {"first_key": 257}},
+            {"stream": {"enabled": True, "interval_ms": 306}},
             {"get_tuning": {"key": 256}},
             {"set_tuning": {"key": 81}},
             {"set_tuning": {"key": 1, "tuning": {"press": 1, "release": 0}}},
@@ -389,7 +405,9 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
 
     def test_wired_diagnostics(self):
         self.call(
-            set_calibration=dict(key=41, count=1, endpoints=bytes([62, 187]), token=321)
+            set_calibration=dict(
+                key=41, count=1, endpoints=bytes([62, 187]), token=0xFEDCBA98
+            )
         )
         self.call(start_calibration=dict(first_key=41, key=41))
         self.call(diagnostics=dict(enabled=True))
@@ -397,6 +415,7 @@ class RenodeWiredSplitModuleTests(unittest.TestCase):
             raw = self._read_response().notification.custom.custom_notification
             frame = self.hall_pb2.Snapshot.FromString(raw.payload)
             self.assertEqual((frame.first_key, frame.phase, frame.target), (41, 3, 41))
+            self.assertEqual(frame.token, 0xFEDCBA98)
             self.assertEqual(frame.noise, bytes([44, 1]))
             self.assertEqual(frame.status, bytes([1]))
             self.assertEqual(frame.sensors[10:12], bytes([62, 187]))

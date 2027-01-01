@@ -24,6 +24,13 @@ revision for the firmware and web app. The current protocol uses a separate
 request and response for each operation in a protobuf `oneof`. It is
 incompatible with the earlier flat message format.
 
+[hall.proto](proto/cormoran/hall/hall.proto) defines the wire format.
+[hall.options](proto/cormoran/hall/hall.options) narrows bounded integers
+in the generated firmware structs. Key IDs, percentages and timing fields
+fit in 8 bits. Behavior IDs, stroke lengths and ADC spans use 16 bits.
+Both behavior parameters and calibration tokens keep all 32 bits. These
+storage widths do not change the encoding of valid messages.
+
 ### Configure a split keyboard
 
 Either half can be the central. Add the following settings to your split

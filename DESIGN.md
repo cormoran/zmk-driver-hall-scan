@@ -144,3 +144,10 @@ reasons on diagnostic pages. Allow explicit partial saves without replacing
 bad keys or weakening the required calibration gate. Keep undo and redo in
 the Web client, scoped to a verified half and layout. Measure the period
 from frame start. Credit the LiTomNoa and gohanda11 reference drivers.
+
+## Firmware message widths
+
+Use explicit nanopb integer sizes for bounded fields of the single Hall
+protocol. Keep the wire tags, units and Web types unchanged. Reject overflow
+at decode before applying domain checks. Keep both behavior arguments,
+the write token and the unmodified handler error code at 32 bits.

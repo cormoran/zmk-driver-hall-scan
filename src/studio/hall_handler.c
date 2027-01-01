@@ -22,7 +22,7 @@ static struct zmk_rpc_custom_subsystem_meta meta = {
 ZMK_RPC_CUSTOM_SUBSYSTEM(cormoran__hall, &meta, handle);
 ZMK_RPC_CUSTOM_SUBSYSTEM_RESPONSE_BUFFER(cormoran__hall, cormoran_hall_Response);
 
-static int get_tuning(uint32_t key, cormoran_hall_Tuning *out, bool *overridden) {
+static int get_tuning(uint8_t key, cormoran_hall_Tuning *out, bool *overridden) {
     if (key > 2 * HALL_KEYS)
         return -EINVAL;
     struct hall_tuning t;
@@ -50,15 +50,11 @@ static int set_tuning(const cormoran_hall_SetTuningRequest *set) {
     if (!set->has_tuning)
         return hall_tuning_set(set->key, NULL);
     const cormoran_hall_Tuning *t = &set->tuning;
-    // Check widths before narrowing. The storage API enforces ranges and consistency.
+    // Nanopb checks storage widths. Both distances must also fit a nibble.
     if (t->press > 15 || t->release > 15)
         return -EINVAL;
     struct hall_tuning profile = {.rapid = {(t->press << 4) | t->release}};
     if (!set->key) {
-        if (t->stroke_um > UINT16_MAX || t->filter > UINT8_MAX || t->top > UINT8_MAX ||
-            t->bottom > UINT8_MAX || t->hysteresis > UINT8_MAX || t->curve25 > UINT8_MAX ||
-            t->curve50 > UINT8_MAX || t->curve75 > UINT8_MAX)
-            return -EINVAL;
         profile.filter = t->filter;
         profile.stroke_um = t->stroke_um;
         profile.top = t->top;
@@ -72,7 +68,7 @@ static int set_tuning(const cormoran_hall_SetTuningRequest *set) {
 }
 
 static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *reply) {
-    uint32_t key;
+    uint8_t key;
     int rc = 0;
     cormoran_hall_Thresholds *out;
     switch (req->which_request_type) {
@@ -130,7 +126,7 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
         break;
     case cormoran_hall_Request_stream_tag: {
         const cormoran_hall_StreamRequest *stream = &req->request_type.stream;
-        uint32_t interval = stream->interval_ms ? stream->interval_ms : 50;
+        uint8_t interval = stream->interval_ms ? stream->interval_ms : 50;
         if (stream->floor > 100 || interval < 25 || interval > 250) {
             return -EINVAL;
         }
@@ -152,9 +148,8 @@ static int dispatch(const cormoran_hall_Request *req, cormoran_hall_Response *re
                           req->request_type.start_calibration.layout);
     case cormoran_hall_Request_set_calibration_tag: {
         const cormoran_hall_SetCalibrationRequest *set = &req->request_type.set_calibration;
-        if (!set->key || set->key > 80 || set->layout > UINT8_MAX || !set->count ||
-            set->count > HALL_KEYS || !set->token || !set->endpoints.size ||
-            set->endpoints.size % 2 ||
+        if (!set->key || set->key > 2 * HALL_KEYS || !set->count || set->count > HALL_KEYS ||
+            !set->token || !set->endpoints.size || set->endpoints.size % 2 ||
             (set->key - 1) % HALL_KEYS + set->endpoints.size / 2 > set->count)
             return -EINVAL;
         struct hall_edit edit = {.key = set->key,
